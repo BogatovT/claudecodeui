@@ -28,6 +28,7 @@ import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
 import { codexAppServer } from './codex-app-server.client.js';
+import { readCodexFileChangeDiffs } from './codex-rollout-diffs.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 
 type ActiveCodexSession = {
@@ -422,6 +423,15 @@ async function queryCodex(
       }
 
       const transformed = transformCodexEvent(event);
+      // The SDK names the files a patch touched but not its diff; the rollout
+      // has it, so the card shows the lines and counts as it does on reload.
+      if (transformed.itemType === 'file_change' && transformed.status === 'completed' && capturedSessionId) {
+        const paths = (Array.isArray(transformed.changes) ? transformed.changes : [])
+          .map((change: AnyRecord) => String(change?.path ?? ''))
+          .filter(Boolean);
+        const diffs = await readCodexFileChangeDiffs(capturedSessionId, paths);
+        if (diffs) transformed.diffs = diffs;
+      }
       if (transformed.type === 'error' || transformed.itemType === 'error') {
         errorSurfaced = true;
       }

@@ -2242,17 +2242,27 @@ export class CodexSessionsProvider implements IProviderSessions {
         case 'file_change': {
           // One row per file so each change gets the same diff view as an Edit.
           const changes = Array.isArray(raw.changes) ? raw.changes : [];
-          return changes.map((change: AnyRecord, index: number) => createNormalizedMessage({
-            id: `${itemId}_${index}`,
-            sessionId,
-            timestamp: ts,
-            provider: PROVIDER,
-            kind: 'tool_use',
-            toolName: change?.kind === 'add' ? 'Write' : 'Edit',
-            toolInput: { file_path: change?.path, old_string: '', new_string: '' },
-            toolId: `${itemId}_${index}`,
-            status: raw.status,
-          }));
+          const diffs = readObjectRecord(raw.diffs);
+          return changes.map((change: AnyRecord, index: number) => {
+            // The runtime attaches the rollout's unified diff when it has it.
+            const diff = readObjectRecord(diffs?.[String(change?.path ?? '')]);
+            const { oldText, newText } = unifiedDiffToTexts(typeof diff?.unified_diff === 'string' ? diff.unified_diff : '');
+            const added = change?.kind === 'add';
+            const deleted = change?.kind === 'delete';
+            return createNormalizedMessage({
+              id: `${itemId}_${index}`,
+              sessionId,
+              timestamp: ts,
+              provider: PROVIDER,
+              kind: 'tool_use',
+              toolName: added ? 'Write' : 'Edit',
+              toolInput: added
+                ? { file_path: change?.path, content: newText }
+                : { file_path: change?.path, old_string: oldText, new_string: deleted ? '' : newText, ...(deleted ? { deleted: true } : {}) },
+              toolId: `${itemId}_${index}`,
+              status: raw.status,
+            });
+          });
         }
         case 'mcp_tool_call': {
           const toolName = raw.server ? `mcp__${String(raw.server)}__${String(raw.tool ?? 'tool')}` : String(raw.tool || 'MCP');
