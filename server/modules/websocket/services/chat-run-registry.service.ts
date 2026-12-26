@@ -183,6 +183,31 @@ export function onRunSettled(listener: (appSessionId: string) => void): () => vo
   };
 }
 
+/**
+ * Fired, synchronously, when a run is registered for a session. The
+ * usage-limit-pause module subscribes: a new turn replaces the continuation it
+ * had scheduled for the session.
+ */
+const startedListeners = new Set<(appSessionId: string) => void>();
+
+export function onRunStarted(listener: (appSessionId: string) => void): () => void {
+  startedListeners.add(listener);
+  return () => {
+    startedListeners.delete(listener);
+  };
+}
+
+function notifyRunStarted(appSessionId: string): void {
+  for (const listener of startedListeners) {
+    try {
+      listener(appSessionId);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[ChatRunRegistry] run-started listener failed', { error: message });
+    }
+  }
+}
+
 function notifyRunSettled(appSessionId: string): void {
   for (const listener of settledListeners) {
     queueMicrotask(() => {
@@ -302,6 +327,7 @@ export const chatRunRegistry = {
     });
 
     runs.set(input.appSessionId, run);
+    notifyRunStarted(input.appSessionId);
     return run;
   },
 

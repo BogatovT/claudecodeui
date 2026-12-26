@@ -67,11 +67,13 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
     sendByCtrlEnter: preferences.sendByCtrlEnter,
     voiceEnabled: preferences.voiceEnabled,
     idleCompaction: preferences.idleCompaction,
+    usageLimitPause: preferences.usageLimitPause,
   }), [
     preferences.idleCompaction,
     preferences.sendByCtrlEnter,
     preferences.showRawParameters,
     preferences.showThinking,
+    preferences.usageLimitPause,
     preferences.voiceEnabled,
   ]);
 

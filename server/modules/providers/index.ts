@@ -7,6 +7,7 @@ export { providerRuntimeService } from './services/provider-runtime.service.js';
 // claudeUsageLimitService: used by the idle-compaction module to skip
 // compacting while the account is past its plan limit (five-minute cache).
 export { claudeUsageLimitService } from './services/claude-usage-limit.service.js';
+export type { ClaudeUsageReport } from './services/claude-usage-limit.service.js';
 
 // providerTokenUsageService: used by the idle-compaction module to read how large
 // an idle session's context is before compacting it.

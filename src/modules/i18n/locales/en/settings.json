@@ -81,6 +81,8 @@
     "sendByCtrlEnterDescription": "When enabled, pressing Ctrl+Enter will send the message instead of just Enter. This is useful for IME users to avoid accidental sends.",
     "idleCompaction": "Compact idle chats",
     "idleCompactionDescription": "A Claude chat of 200K tokens or more that sits idle for about 54 minutes is compacted just before its one-hour prompt cache expires, as Claude Code does in the terminal. Turning idle compaction off for Claude Code (idleCompaction: false in its settings) also turns it off here.",
+    "usageLimitPause": "Pause before the 5-hour limit",
+    "usageLimitPauseDescription": "At 95% of the plan's 5-hour limit Claude is asked to reach a stopping point, at 98% the reply is interrupted. After the reset the work continues by itself, unless you wrote something meanwhile. If the reset is more than 54 minutes away, a large chat is compacted first, when \"Compact idle chats\" is on.",
     "dragHandle": {
       "dragging": "Dragging handle",
       "closePanel": "Close settings panel",

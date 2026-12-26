@@ -17,6 +17,7 @@ const preferences = (idleCompaction: boolean): QuickSettingsPreferences => ({
   sendByCtrlEnter: false,
   voiceEnabled: false,
   idleCompaction,
+  usageLimitPause: true,
 });
 
 describe('Compact idle chats in Quick Settings', () => {
@@ -34,5 +35,15 @@ describe('Compact idle chats in Quick Settings', () => {
 
     fireEvent.click(toggle);
     expect(onPreferenceChange).toHaveBeenCalledWith('idleCompaction', false);
+  });
+
+  it('has a separate switch for pausing before the 5-hour limit', () => {
+    const onPreferenceChange = vi.fn();
+    render(<QuickSettingsContent isDarkMode={false} preferences={preferences(false)} onPreferenceChange={onPreferenceChange} />);
+
+    const row = screen.getByText('Pause before the 5-hour limit').closest('label, div') as HTMLElement;
+    fireEvent.click(row.querySelector('input[type="checkbox"], [role="switch"]') as HTMLElement);
+    expect(onPreferenceChange).toHaveBeenCalledWith('usageLimitPause', false);
+    expect(onPreferenceChange).toHaveBeenCalledTimes(1);
   });
 });

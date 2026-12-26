@@ -6,3 +6,11 @@ export {
   initializeScheduledMessageDispatcher,
   closeScheduledMessageDispatcher,
 } from './services/scheduled-message-dispatcher.service.js';
+
+// Used by the usage-limit-pause module, whose continuations are scheduled messages.
+export {
+  USAGE_LIMIT_PAUSE_OPTION,
+  listPendingPauses,
+  readPauseAttempt,
+  scheduledMessagesService,
+} from './services/scheduled-messages.service.js';

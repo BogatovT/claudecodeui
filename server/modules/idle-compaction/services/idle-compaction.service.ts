@@ -241,6 +241,26 @@ export function createIdleCompactionService(dependencies: IdleCompactionDependen
       }, IDLE_DELAY_MS));
     },
 
+    /**
+     * Compacts a session whose turn just ended without waiting for the idle
+     * delay, under the same switches and conditions. Used before a pause that
+     * will outlast the prompt cache.
+     */
+    async compactNow(sessionId: string): Promise<void> {
+      const arm = arms.get(sessionId);
+      // No arm: a newer turn's timer already fired, or the service is closed.
+      // Busy: the idle timer stays armed and decides later.
+      if (closed || !arm || dependencies.isBusy(sessionId)) return;
+      const pending = timers.get(sessionId);
+      if (pending !== undefined) dependencies.clearTimer(pending);
+      await fire(sessionId, arm);
+    },
+
+    /** Whether the session's current run is a compaction started here. */
+    isCompacting(sessionId: string): boolean {
+      return compacting.has(sessionId);
+    },
+
     /** Stops every pending timer (server shutdown). */
     close(): void {
       closed = true;
@@ -353,6 +373,12 @@ export function initializeIdleCompaction(runtime: ProviderRuntimeGateway): void 
   });
   unsubscribeRunSettled = onRunSettled((sessionId) => service?.handleRunSettled(sessionId));
 }
+
+/** Used by the usage-limit-pause module; see the service's own methods. */
+export const idleCompaction = {
+  compactNow: async (sessionId: string): Promise<void> => { await service?.compactNow(sessionId); },
+  isCompacting: (sessionId: string): boolean => service?.isCompacting(sessionId) ?? false,
+};
 
 /** Stops idle compaction. Used by the server entrypoint on shutdown. */
 export function closeIdleCompaction(): void {

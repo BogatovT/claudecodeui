@@ -470,6 +470,9 @@
       "1440": "Tomorrow"
     },
     "pending": "Scheduled for {{when}}",
+    "limitPause": "Paused before the 5-hour limit",
+    "limitPauseNote": "Continues automatically at {{when}}",
+    "limitPauseCancel": "Do not continue automatically",
     "failed": "Not sent — {{reason}}",
     "cancel": "Cancel scheduled message",
     "dismiss": "Dismiss failure notice"
