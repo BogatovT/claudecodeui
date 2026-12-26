@@ -65,6 +65,25 @@ const mapSkillToSlashCommand = (skill: ProviderSkill): SlashCommand => ({
 });
 
 /**
+ * Commands the provider's CLI runs itself. They are sent as the message (like
+ * a skill), so the menu only has to offer them; without an entry `/compact`
+ * worked when typed but could not be found in the list.
+ */
+const PROVIDER_NATIVE_COMMANDS: Partial<Record<LLMProvider, Array<{ name: string; description: string }>>> = {
+  claude: [
+    { name: '/compact', description: 'Summarize the conversation to free context; text after it says what to keep' },
+  ],
+};
+
+const mapNativeCommand = (command: { name: string; description: string }): SlashCommand => ({
+  name: command.name,
+  description: command.description,
+  namespace: 'builtin',
+  type: 'skill',
+  metadata: { type: 'skill', scope: 'native' },
+});
+
+/**
  * Used by the chat module (composer `/` menu) and the quick-settings-panel
  * module (Commands tab) to load the slash commands — built-in, provider skills
  * and custom — available to a project. Both surfaces must offer the same list,
@@ -121,11 +140,16 @@ export function useProjectSlashCommands(
           : null;
         const skillCommands = dedupeProviderSkills(skillsData?.data?.skills || [])
           .map(mapSkillToSlashCommand);
+        const builtInNames = new Set(((data.builtIn || []) as SlashCommand[]).map((command) => command.name));
+        const nativeCommands = (PROVIDER_NATIVE_COMMANDS[provider] || [])
+          .filter((command) => !builtInNames.has(command.name) && !skillCommands.some((skill) => skill.name === command.name))
+          .map(mapNativeCommand);
         const allCommands: SlashCommand[] = [
           ...((data.builtIn || []) as SlashCommand[]).map((command) => ({
             ...command,
             type: 'built-in',
           })),
+          ...nativeCommands,
           ...skillCommands,
           ...((data.custom || []) as SlashCommand[]).map((command) => ({
             ...command,
