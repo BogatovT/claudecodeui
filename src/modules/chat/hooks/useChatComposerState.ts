@@ -19,7 +19,7 @@ import {
   PROVIDER_PERMISSION_PREFERENCE_KEYS,
 } from '@/shared/constants';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionIdle, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
 import {
@@ -32,6 +32,7 @@ import {
   writeDraftText,
 } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
+import { createClientRequestId, expectSendAck } from '@/modules/chat/utils/sendAcks';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
 import { useAttachmentUploadProgress } from '@/modules/chat/hooks/useAttachmentUploadProgress';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
@@ -60,13 +61,14 @@ type UseChatComposerStateArgs = {
   processingSessions?: SessionActivityMap;
   canAbortSession: boolean;
   tokenBudget: Record<string, unknown> | null;
-  sendMessage: (message: unknown) => void;
+  sendMessage: (message: unknown) => boolean | void;
   /** Whether the chat socket is currently open; a side-question ask while it is not would send nothing and leave the optimistic entry pending forever. */
   isConnected?: boolean;
   sendByCtrlEnter?: boolean;
   /** From the capability matrix, like `supportsSideQuestions`: whether the provider can take a message into a running turn (`chat.steer`). Gates the send menu's Steer choice. */
   supportsSteering?: boolean;
   onSessionProcessing?: MarkSessionProcessing;
+  onSessionIdle?: MarkSessionIdle;
   /**
    * Invoked with the freshly allocated session id when the user sends the
    * first message of a brand-new conversation. The backend allocates the id
@@ -270,6 +272,7 @@ export function useChatComposerState({
   sendByCtrlEnter,
   supportsSteering = false,
   onSessionProcessing,
+  onSessionIdle,
   onSessionEstablished,
   onFileOpen,
   onShowSettings,
@@ -1516,6 +1519,48 @@ export function useChatComposerState({
         }
       }
 
+      // One message shape for every provider. The backend resolves the
+      // provider, project path, and provider-native resume id from the
+      // session row; `options` only carries composer-level preferences.
+      // Sent before anything changes on screen: with no connection the text
+      // stays in the composer (and its saved draft) and the reason is said,
+      // instead of the message vanishing with nothing happening.
+      const clientRequestId = createClientRequestId();
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const sent = !offline && sendMessage({
+        // Replacing an already-sent message is its own frame: it changes the
+        // shape of the conversation, so it gets validated separately and can
+        // report why it was refused.
+        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
+        sessionId: targetSessionId,
+        clientRequestId,
+        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
+        content: messageContent,
+        options: {
+          ...sendOptions,
+          attachments: uploadedAttachments,
+        },
+      }) !== false;
+      if (!sent) {
+        addMessage({ type: 'error', content: t('input.sendFailed.offline'), timestamp: new Date() });
+        return;
+      }
+      // A socket a lost network left "open" swallows the frame silently; no
+      // confirmation in time means it did not arrive.
+      expectSendAck(clientRequestId, () => {
+        onSessionIdle?.(targetSessionId);
+        addMessage({ type: 'error', content: t('input.sendFailed.unconfirmed'), timestamp: new Date() });
+        const scope = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId
+          ? draftScopeRef.current
+          : submittedScope;
+        if (scope === draftScopeRef.current && !inputValueRef.current.trim()) {
+          setInput(currentInput);
+          inputValueRef.current = currentInput;
+        } else if (scope && !readDraftText(scope).trim()) {
+          writeDraftText(scope, currentInput);
+        }
+      });
+
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
@@ -1540,23 +1585,6 @@ export function useChatComposerState({
 
       setIsUserScrolledUp(false);
       setTimeout(() => scrollToBottom(), 100);
-
-      // One message shape for every provider. The backend resolves the
-      // provider, project path, and provider-native resume id from the
-      // session row; `options` only carries composer-level preferences.
-      sendMessage({
-        // Replacing an already-sent message is its own frame: it changes the
-        // shape of the conversation, so it gets validated separately and can
-        // report why it was refused.
-        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
-        sessionId: targetSessionId,
-        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
-        content: messageContent,
-        options: {
-          ...sendOptions,
-          attachments: uploadedAttachments,
-        },
-      });
       // The new turn makes the session's suggestion stale (the server drops
       // its copy when the turn starts).
       promptSuggestionStore.set(targetSessionId, null);
@@ -1604,6 +1632,7 @@ export function useChatComposerState({
       executeCommand,
       isLoading,
       onSessionProcessing,
+      onSessionIdle,
       onSessionEstablished,
       provider,
       queueMessage,

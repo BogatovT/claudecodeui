@@ -10,6 +10,7 @@ import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { promptSuggestionStore } from '@/modules/chat/hooks/usePromptSuggestion';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
+import { confirmSendAck } from '@/modules/chat/utils/sendAcks';
 
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
@@ -168,6 +169,11 @@ export function useChatRealtimeHandlers({
 
     const handleEvent = (msg: ServerEvent) => {
       if (!msg.kind) {
+        return;
+      }
+      // The server got a send: the composer stops waiting for it.
+      if (msg.kind === 'chat_send_received') {
+        confirmSendAck((msg as { clientRequestId?: unknown }).clientRequestId);
         return;
       }
 

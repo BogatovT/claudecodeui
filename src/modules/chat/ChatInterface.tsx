@@ -342,6 +342,7 @@ function ChatInterface({
     sendByCtrlEnter,
     supportsSteering,
     onSessionProcessing,
+    onSessionIdle,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
     onShowSettings,

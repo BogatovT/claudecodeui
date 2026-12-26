@@ -1008,6 +1008,18 @@ export function handleChatConnection(
       const data = parsed as AnyRecord;
       const messageType = typeof data.type === 'string' ? data.type : '';
 
+      // Tells the sender its frame arrived, before any work. Without it a send
+      // over a connection that had silently died looked the same as a slow
+      // start, and the composer had already let go of the text.
+      if ((messageType === 'chat.send' || messageType === 'chat.edit-send') && typeof data.clientRequestId === 'string') {
+        sendJson(ws, {
+          kind: 'chat_send_received',
+          clientRequestId: data.clientRequestId.slice(0, 100),
+          sessionId: typeof data.sessionId === 'string' ? data.sessionId : null,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       switch (messageType) {
         case 'chat.edit-send':
           await handleChatEditSend(ws, userId, data, dependencies);
