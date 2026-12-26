@@ -40,6 +40,7 @@ import {
 } from '@/modules/notifications/index.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import { claudeUsageLimitService } from '@/modules/providers/services/claude-usage-limit.service.js';
+import { promptSuggestionsService } from '@/modules/providers/services/prompt-suggestions.service.js';
 import {
   getReportedClaudeContextWindow,
   rememberClaudeContextWindow
@@ -157,6 +158,14 @@ const TOOL_APPROVAL_TIMEOUT_MS = parseInt(process.env.CLAUDE_TOOL_APPROVAL_TIMEO
 // that never reports at all, so an abandoned session cannot leak a CLI process
 // forever. The timer resets on every message, so it measures silence, not total time.
 const BG_WAIT_CEILING_MS = 30 * 60 * 1000;
+
+// How long a run that asked for a prompt suggestion keeps stdin open after the
+// turn's `result`. The SDK sends the suggestion after `result` (about a second
+// later in practice) and only while the process is still alive; most turns
+// that get one have it well inside this window, and a turn that gets none
+// (first turn, plan mode, near the usage limit, or the model offering
+// nothing) costs a process that lingers this long and no more.
+const PROMPT_SUGGESTION_GRACE_MS = 10_000;
 
 // How long a turn that ended with steered messages still unread waits for the
 // follow-up turn the CLI runs them in, before giving up and ending the run.
@@ -455,6 +464,11 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   // Text arrives as it is written: the SDK emits partial-message events
   // (`stream_event`), which `queryClaudeSDK` forwards as `stream_delta`.
   sdkOptions.includePartialMessages = true;
+  // Only a caller with a reader to show it to asks for the predicted next
+  // prompt (the chat composer does; scheduled and agent-API runs do not).
+  if (options.promptSuggestions === true) {
+    sdkOptions.promptSuggestions = true;
+  }
 
   // The SDK resumes with the provider-native session id, never the app id.
   // `resumeFromScratch` is set when the very first prompt of a conversation was
@@ -1166,6 +1180,9 @@ async function queryClaudeSDK(
   context: ProviderRuntimeContext,
 ): Promise<void> {
   const { sessionId, sessionSummary } = options;
+  // A new turn makes the session's last prompt suggestion stale; a suggestion
+  // this run gets later counts only while it is still the newest turn.
+  const suggestionTurn = sessionId ? promptSuggestionsService.startTurn(sessionId) : null;
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
   // An edit of the very first prompt has nothing to resume, so this run starts
@@ -1220,6 +1237,22 @@ async function queryClaudeSDK(
   // True while the process is being held open for background work, so a later
   // `result` can be recognised as that work reporting back.
   let heldForBackgroundWork = false;
+  // A run that asked for a prompt suggestion keeps stdin open briefly after
+  // `result` so the SDK can still deliver it; this timer ends that wait.
+  const wantsPromptSuggestion = options.promptSuggestions === true;
+  let promptSuggestionTimer: ReturnType<typeof setTimeout> | null = null;
+  // This run's wait in the suggestion store, ended by this run only.
+  let promptSuggestionWait: symbol | null = null;
+  const endPromptSuggestionWait = () => {
+    if (promptSuggestionTimer) {
+      clearTimeout(promptSuggestionTimer);
+      promptSuggestionTimer = null;
+    }
+    if (sessionId && promptSuggestionWait) {
+      promptSuggestionsService.clearPending(sessionId, promptSuggestionWait);
+    }
+    promptSuggestionWait = null;
+  };
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
   let assistantBudgetSent = false;
@@ -1612,7 +1645,21 @@ async function queryClaudeSDK(
         // native side question is still in flight; see
         // `maybeReleasePromptStream`).
         heldForBackgroundWork = false;
-        maybeReleasePromptStream();
+        if (wantsPromptSuggestion) {
+          // The suggestion comes after `result`, from a process that is still
+          // alive: wait for it (it releases stdin as soon as it arrives) or give
+          // up after the grace period.
+          endPromptSuggestionWait();
+          if (sessionId) promptSuggestionWait = promptSuggestionsService.markPending(sessionId);
+          promptSuggestionTimer = setTimeout(() => {
+            promptSuggestionTimer = null;
+            endPromptSuggestionWait();
+            maybeReleasePromptStream();
+          }, context.promptSuggestionGraceMs ?? PROMPT_SUGGESTION_GRACE_MS);
+          promptSuggestionTimer.unref?.();
+        } else {
+          maybeReleasePromptStream();
+        }
       }
     };
 
@@ -1692,6 +1739,27 @@ async function queryClaudeSDK(
       if (textStreamOpen && message.type === 'assistant' && !message.parent_tool_use_id) {
         textStreamOpen = false;
         ws.send(createNormalizedMessage({ kind: 'stream_end', sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      }
+      // Claude's predicted next prompt for this session. It follows the
+      // turn's `result`, so the client already has `complete`; it is not a
+      // transcript row. Kept for readers who open the session later, and the
+      // process held for it can go now.
+      if (message.type === 'prompt_suggestion') {
+        const suggestion = typeof message.suggestion === 'string' ? message.suggestion.trim() : '';
+        // A newer turn of this session started while this run waited: its
+        // suggestion answers a conversation that has moved on.
+        const stale = Boolean(sessionId && suggestionTurn && !promptSuggestionsService.isCurrentTurn(sessionId, suggestionTurn));
+        if (suggestion && !stale) {
+          if (sessionId && suggestionTurn) {
+            promptSuggestionsService.set(sessionId, suggestion, suggestionTurn);
+          }
+          ws.send(createNormalizedMessage({ kind: 'prompt_suggestion', content: suggestion, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+        }
+        // Blank or not, this was the suggestion the run waited for.
+        const wasWaiting = promptSuggestionTimer !== null;
+        endPromptSuggestionWait();
+        if (wasWaiting) maybeReleasePromptStream();
+        continue;
       }
 
       // The follow-up turn for unread steered messages has started; its own
@@ -1917,6 +1985,9 @@ async function queryClaudeSDK(
       clearTimeout(steerFollowUpTimer);
       steerFollowUpTimer = null;
     }
+    // A run that ends inside its grace period stops waiting now, so its
+    // timer cannot fire later into a newer turn of the same session.
+    endPromptSuggestionWait();
     releasePromptStream();
   }
 }

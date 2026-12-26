@@ -34,6 +34,7 @@ import AttachmentUploadProgress from '@/modules/chat/composer/AttachmentUploadPr
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
 import TokenUsageSummary from '@/modules/chat/composer/TokenUsageSummary';
+import PromptSuggestionChip from '@/modules/chat/composer/PromptSuggestionChip';
 import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
 import SteeredMessageCard from '@/modules/chat/composer/SteeredMessageCard';
 import BackgroundSendDialog from '@/modules/chat/composer/BackgroundSendDialog';
@@ -133,6 +134,10 @@ type ChatComposerProps = {
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** Claude's predicted next prompt for the session, offered above an empty input; null when there is none. */
+  promptSuggestion: string | null;
+  onUsePromptSuggestion: () => void;
+  onDismissPromptSuggestion: () => void;
   onTextareaPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onTextareaScrollSync: (target: HTMLTextAreaElement) => void;
   onTextareaInput: (event: FormEvent<HTMLTextAreaElement>) => void;
@@ -216,6 +221,9 @@ export default function ChatComposer({
   onInputChange,
   onTextareaClick,
   onTextareaKeyDown,
+  promptSuggestion,
+  onUsePromptSuggestion,
+  onDismissPromptSuggestion,
   onTextareaPaste,
   onTextareaScrollSync,
   onTextareaInput,
@@ -289,6 +297,7 @@ export default function ChatComposer({
   // Hide the thinking/status bar while any permission request is pending
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
   const hasActivityIndicator = Boolean(activity && !hasPendingPermissions);
+  const visiblePromptSuggestion = !hasQuestionPanel && !input.trim() ? promptSuggestion : null;
 
   const hasQueuedDraft = Boolean(queuedDraft);
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
@@ -360,6 +369,14 @@ export default function ChatComposer({
           }
           onEdit={onEditQueuedDraft}
           onDelete={onDeleteQueuedDraft}
+        />
+      )}
+
+      {visiblePromptSuggestion && (
+        <PromptSuggestionChip
+          suggestion={visiblePromptSuggestion}
+          onUse={onUsePromptSuggestion}
+          onDismiss={onDismissPromptSuggestion}
         />
       )}
 
