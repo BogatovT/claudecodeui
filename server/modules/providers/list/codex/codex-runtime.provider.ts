@@ -28,7 +28,7 @@ import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
 import { codexAppServer } from './codex-app-server.client.js';
-import { readCodexFileChangeDiffs } from './codex-rollout-diffs.js';
+import { createCodexFileChangeDiffReader } from './codex-rollout-diffs.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 
 type ActiveCodexSession = {
@@ -375,6 +375,7 @@ async function queryCodex(
     const turnInput = normalizedImages.length > 0
       ? buildCodexInputItems(promptWithImageFallback, normalizedImages, workingDirectory)
       : promptWithFiles;
+    const readFileChangeDiffs = await createCodexFileChangeDiffReader({ threadId: providerSessionId ?? null });
     const streamedTurn = await thread.runStreamed(turnInput, {
       signal: abortController.signal
     });
@@ -429,7 +430,7 @@ async function queryCodex(
         const paths = (Array.isArray(transformed.changes) ? transformed.changes : [])
           .map((change: AnyRecord) => String(change?.path ?? ''))
           .filter(Boolean);
-        const diffs = await readCodexFileChangeDiffs(capturedSessionId, paths);
+        const diffs = await readFileChangeDiffs(capturedSessionId, paths);
         if (diffs) transformed.diffs = diffs;
       }
       if (transformed.type === 'error' || transformed.itemType === 'error') {

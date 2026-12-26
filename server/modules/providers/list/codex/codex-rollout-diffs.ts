@@ -4,36 +4,45 @@ import path from 'node:path';
 
 import { sessionsDb } from '@/modules/database/index.js';
 
-/** One file of a completed patch, as Codex writes it into the session rollout. */
-export type CodexRolloutFileDiff = { type: string; unified_diff: string };
+/**
+ * One file of a completed patch, as Codex writes it into the session rollout:
+ * an update carries its unified diff, a new or deleted file its whole text.
+ */
+export type CodexRolloutFileDiff = { type: string; unified_diff?: string; content?: string };
 
-// A patch's diffs sit at the end of the rollout when its live event arrives.
-const ROLLOUT_TAIL_BYTES = 2 * 1024 * 1024;
+type RolloutFileChange = { key: string; changes: Record<string, CodexRolloutFileDiff> };
+
+type CodexFileChangeDiffReaderOptions = {
+  /** The thread being resumed, or null when the run opens a new one. */
+  threadId: string | null;
+  codexHome?: string;
+  /** Changes written before this moment belong to earlier runs. */
+  startedAt?: number;
+  delays?: number[];
+  /** The indexed rollout path of a thread, replaceable in tests. */
+  findIndexedRollout?: (threadId: string) => string | null | undefined;
+};
+
 const RETRY_DELAYS_MS = [0, 150, 400];
 
-async function readTail(filePath: string): Promise<string> {
-  const handle = await fsp.open(filePath, 'r');
+const readIndexedRollout = (threadId: string): string | null | undefined => {
   try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, ROLLOUT_TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    const text = buffer.toString('utf8');
-    // Drop the partial first row of a cut window.
-    return size > length ? text.slice(text.indexOf('\n') + 1) : text;
-  } finally {
-    await handle.close();
-  }
-}
-
-/** The rollout file of a Codex thread: the indexed path, or a scan of the last days' folders. */
-async function findRollout(threadId: string, codexHome: string, now: Date): Promise<string | null> {
-  try {
-    const indexed = sessionsDb.getSessionByProviderSessionId(threadId)?.jsonl_path;
-    if (indexed) return indexed;
+    return sessionsDb.getSessionByProviderSessionId(threadId)?.jsonl_path;
   } catch {
     // No database (tests, a broken install): the folder scan still works.
+    return null;
   }
+};
+
+/** The rollout file of a Codex thread: the indexed path, or a scan of the last days' folders. */
+async function findRollout(
+  threadId: string,
+  codexHome: string,
+  now: Date,
+  findIndexedRollout: (threadId: string) => string | null | undefined,
+): Promise<string | null> {
+  const indexed = findIndexedRollout(threadId);
+  if (indexed) return indexed;
   for (let back = 0; back < 3; back += 1) {
     const day = new Date(now.getTime() - back * 86_400_000);
     const folder = path.join(
@@ -53,51 +62,103 @@ async function findRollout(threadId: string, codexHome: string, now: Date): Prom
   return null;
 }
 
-/** The newest completed FileChange in `text` that touched exactly `paths`. */
-export function findFileChangeDiffs(text: string, paths: string[]): Record<string, CodexRolloutFileDiff> | null {
-  const wanted = [...paths].sort().join('\n');
-  const lines = text.split('\n');
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index];
-    if (!line.includes('"FileChange"')) continue;
-    try {
-      const item = (JSON.parse(line) as { payload?: { type?: string; item?: { type?: string; changes?: unknown } } }).payload;
-      if (item?.type !== 'item_completed' || item.item?.type !== 'FileChange') continue;
-      const changes = item.item.changes;
-      if (!changes || typeof changes !== 'object') continue;
-      if (Object.keys(changes).sort().join('\n') !== wanted) continue;
-      return changes as Record<string, CodexRolloutFileDiff>;
-    } catch {
-      // A row still being written.
-    }
+const pathsKey = (paths: string[]): string => [...paths].sort().join('\n');
+
+/** The applied FileChange a rollout row records, or null for any other row. */
+function parseFileChange(line: string, startedAt: number): RolloutFileChange | null {
+  if (!line.includes('"FileChange"')) return null;
+  try {
+    const row = JSON.parse(line) as {
+      timestamp?: string;
+      payload?: { type?: string; item?: { type?: string; status?: string; changes?: unknown } };
+    };
+    const item = row.payload?.item;
+    if (row.payload?.type !== 'item_completed' || item?.type !== 'FileChange') return null;
+    // A declined or failed patch has a row too, but no completed live event.
+    if (item.status !== undefined && item.status !== 'completed') return null;
+    if (Date.parse(row.timestamp ?? '') < startedAt) return null;
+    if (!item.changes || typeof item.changes !== 'object') return null;
+    return { key: pathsKey(Object.keys(item.changes)), changes: item.changes as Record<string, CodexRolloutFileDiff> };
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**
- * Used by the Codex runtime: the SDK's live `file_change` item names the files
- * but carries no diff, so the card could show neither the lines nor the
- * +/- counts until the history reloaded. Codex writes the same change with its
- * unified diffs into the session rollout; this reads them back. Null when the
- * rollout or the change cannot be found (the card then stays as before).
+ * Used by the Codex runtime, one reader per run: the SDK's live `file_change`
+ * item names the files but carries no diff, so the card could show neither the
+ * lines nor the +/- counts until the history reloaded. Codex writes the same
+ * change with its diffs into the session rollout; the reader reads them back.
+ *
+ * The live item and the rollout row share no id, so they are paired by order:
+ * the n-th completed change of one set of files in this run is the n-th such
+ * row written since the run started. A file edited twice therefore waits for
+ * its second row instead of showing the first edit's diff again.
+ *
+ * Create it before the turn starts (it notes where the rollout ends). The
+ * returned function answers null when the row does not appear in time; the
+ * card then stays without lines until the history reloads.
  */
-export async function readCodexFileChangeDiffs(
-  threadId: string,
-  paths: string[],
-  options: { codexHome?: string; now?: Date; delays?: number[] } = {},
-): Promise<Record<string, CodexRolloutFileDiff> | null> {
-  if (!threadId || paths.length === 0) return null;
+export async function createCodexFileChangeDiffReader(
+  options: CodexFileChangeDiffReaderOptions,
+): Promise<(threadId: string, paths: string[]) => Promise<Record<string, CodexRolloutFileDiff> | null>> {
   const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
-  for (const delay of options.delays ?? RETRY_DELAYS_MS) {
-    if (delay > 0) await new Promise((resolve) => { setTimeout(resolve, delay); });
+  const findIndexedRollout = options.findIndexedRollout ?? readIndexedRollout;
+  const startedAt = options.startedAt ?? Date.now();
+  const locate = (threadId: string) => findRollout(threadId, codexHome, new Date(), findIndexedRollout);
+
+  const seen: RolloutFileChange[] = [];
+  const asked = new Map<string, number>();
+  let rollout: string | null = null;
+  let offset = 0;
+
+  if (options.threadId) {
     try {
-      const rollout = await findRollout(threadId, codexHome, options.now ?? new Date());
-      if (!rollout) continue;
-      const diffs = findFileChangeDiffs(await readTail(rollout), paths);
-      if (diffs) return diffs;
+      rollout = await locate(options.threadId);
+      if (rollout) offset = (await fsp.stat(rollout)).size;
     } catch {
-      // Try again: Codex may still be writing the row.
+      // Not readable yet: `startedAt` still keeps earlier runs' rows out.
+      rollout = null;
     }
   }
-  return null;
+
+  /** Takes in the complete rows written since the last call. */
+  const readNewRows = async (threadId: string): Promise<void> => {
+    rollout ??= await locate(threadId);
+    if (!rollout) return;
+    const handle = await fsp.open(rollout, 'r');
+    try {
+      const { size } = await handle.stat();
+      if (size <= offset) return;
+      const buffer = Buffer.alloc(size - offset);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+      // The last row may still be half written; it is read again next time.
+      const end = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
+      offset += end;
+      for (const line of buffer.toString('utf8', 0, end).split('\n')) {
+        const change = parseFileChange(line, startedAt);
+        if (change) seen.push(change);
+      }
+    } finally {
+      await handle.close();
+    }
+  };
+
+  return async (threadId, paths) => {
+    if (!threadId || paths.length === 0) return null;
+    const key = pathsKey(paths);
+    const index = asked.get(key) ?? 0;
+    asked.set(key, index + 1);
+    for (const delay of options.delays ?? RETRY_DELAYS_MS) {
+      if (delay > 0) await new Promise((resolve) => { setTimeout(resolve, delay); });
+      try {
+        await readNewRows(threadId);
+      } catch {
+        // Try again: Codex may still be creating the file.
+      }
+      const match = seen.filter((change) => change.key === key)[index];
+      if (match) return match.changes;
+    }
+    return null;
+  };
 }

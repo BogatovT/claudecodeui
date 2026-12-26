@@ -860,6 +860,18 @@ export function parseCodexPatch(patch: string): CodexFileChange[] {
   return changes;
 }
 
+/**
+ * Both sides of one file in Codex's change map: an update carries a unified
+ * diff, a new or deleted file its whole text as `content`.
+ */
+function readChangeTexts(change: AnyRecord | null): { oldText: string; newText: string } {
+  if (typeof change?.unified_diff === 'string') {
+    return unifiedDiffToTexts(change.unified_diff);
+  }
+  const content = typeof change?.content === 'string' ? change.content.replace(/\n$/, '') : '';
+  return change?.type === 'delete' ? { oldText: content, newText: '' } : { oldText: '', newText: content };
+}
+
 /** Converts a `patch_apply_end` change map into the same per-file shape. */
 function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
   const record = readObjectRecord(changes);
@@ -874,9 +886,7 @@ function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
       continue;
     }
     const changeType = change.type === 'add' || change.type === 'delete' ? change.type : 'update';
-    const { oldText, newText } = unifiedDiffToTexts(
-      typeof change.unified_diff === 'string' ? change.unified_diff : '',
-    );
+    const { oldText, newText } = readChangeTexts(change);
     parsed.push({
       filePath,
       changeType,
@@ -2253,8 +2263,7 @@ export class CodexSessionsProvider implements IProviderSessions {
           const diffs = readObjectRecord(raw.diffs);
           return changes.map((change: AnyRecord, index: number) => {
             // The runtime attaches the rollout's unified diff when it has it.
-            const diff = readObjectRecord(diffs?.[String(change?.path ?? '')]);
-            const { oldText, newText } = unifiedDiffToTexts(typeof diff?.unified_diff === 'string' ? diff.unified_diff : '');
+            const { oldText, newText } = readChangeTexts(readObjectRecord(diffs?.[String(change?.path ?? '')]));
             const added = change?.kind === 'add';
             const deleted = change?.kind === 'delete';
             return createNormalizedMessage({

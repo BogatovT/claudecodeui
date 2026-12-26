@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { CodexSessionsProvider } from '@/modules/providers/list/codex/codex-sessions.provider.js';
-import { findFileChangeDiffs, readCodexFileChangeDiffs } from '@/modules/providers/list/codex/codex-rollout-diffs.js';
+import { createCodexFileChangeDiffReader } from '@/modules/providers/list/codex/codex-rollout-diffs.js';
 
 /**
  * Codex's live `file_change` item names the files a patch touched but carries
@@ -21,27 +21,58 @@ const completed = (changes: Record<string, unknown>) => JSON.stringify({
   payload: { type: 'item_completed', thread_id: THREAD, item: { type: 'FileChange', id: 'exec-1', changes } },
 });
 
-test('the newest completed change of exactly those files is found', () => {
-  const text = [
-    completed({ '/repo/a.ts': { type: 'update', unified_diff: 'older' } }),
-    completed({ '/repo/b.ts': { type: 'update', unified_diff: 'other file' } }),
-    completed({ '/repo/a.ts': { type: 'update', unified_diff: diff } }),
-  ].join('\n');
-  assert.equal(findFileChangeDiffs(text, ['/repo/a.ts'])?.['/repo/a.ts'].unified_diff, diff);
-  assert.equal(findFileChangeDiffs(text, ['/repo/c.ts']), null);
-});
+const update = (text: string) => ({ '/repo/a.ts': { type: 'update', unified_diff: text } });
 
-test('the rollout is found in the day folder by thread id when it is not indexed yet', async () => {
+/** A rollout in the day folder, found by thread id: nothing here reads the machine's own database. */
+async function withRollout(
+  initial: string,
+  run: (context: { file: string; home: string }) => Promise<void>,
+): Promise<void> {
   const home = await mkdtemp(path.join(os.tmpdir(), 'codex-rollout-diffs-'));
   try {
-    const folder = path.join(home, 'sessions', '2026', '12', '26');
+    const now = new Date();
+    const folder = path.join(home, 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'));
     await mkdir(folder, { recursive: true });
-    await writeFile(path.join(folder, `rollout-2026-12-26T09-00-00-${THREAD}.jsonl`), `${completed({ '/repo/a.ts': { type: 'update', unified_diff: diff } })}\n`);
-    const found = await readCodexFileChangeDiffs(THREAD, ['/repo/a.ts'], { codexHome: home, now: new Date(2026, 11, 26, 12), delays: [0] });
-    assert.equal(found?.['/repo/a.ts'].unified_diff, diff);
+    const file = path.join(folder, `rollout-${THREAD}.jsonl`);
+    await writeFile(file, initial);
+    await run({ file, home });
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+}
+
+const reader = (home: string, threadId: string | null, delays = [0, 60, 120]) => createCodexFileChangeDiffReader({
+  threadId, codexHome: home, startedAt: 0, delays, findIndexedRollout: () => null,
+});
+
+test('a change is found by its files in a rollout that is not indexed yet', async () => {
+  await withRollout(`${completed({ '/repo/b.ts': { type: 'update', unified_diff: 'other' } })}\n${completed(update(diff))}\n`, async ({ home }) => {
+    const read = await reader(home, null, [0]);
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, diff);
+    assert.equal(await read(THREAD, ['/repo/c.ts']), null);
+  });
+});
+
+test('a file edited twice waits for its second row instead of repeating the first diff', async () => {
+  const second = completed(update('new'));
+  await withRollout(`${completed(update('old'))}\n${second.slice(0, -3)}`, async ({ file, home }) => {
+    const read = await reader(home, null);
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'old');
+    const finishing = new Promise((resolve) => { setTimeout(resolve, 30); }).then(() => appendFile(file, `${second.slice(-3)}\n`));
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'new');
+    await finishing;
+    // A third edit whose row never comes shows no lines rather than wrong ones.
+    assert.equal(await read(THREAD, ['/repo/a.ts']), null);
+  });
+});
+
+test('edits of earlier runs and declined patches are not taken for this run', async () => {
+  await withRollout(`${completed(update('last run'))}\n`, async ({ file, home }) => {
+    const read = await reader(home, THREAD, [0]);
+    const declined = completed(update('declined')).replace('"id":"exec-1"', '"id":"exec-1","status":"declined"');
+    await appendFile(file, `${declined}\n${completed(update('this run'))}\n`);
+    assert.equal((await read(THREAD, ['/repo/a.ts']))?.['/repo/a.ts'].unified_diff, 'this run');
+  });
 });
 
 test('a live file change with its diff becomes an Edit card with both sides', () => {
@@ -53,7 +84,8 @@ test('a live file change with its diff becomes an Edit card with both sides', ()
     changes: [{ path: '/repo/a.ts', kind: 'update' }, { path: '/repo/new.ts', kind: 'add' }],
     diffs: {
       '/repo/a.ts': { type: 'update', unified_diff: diff },
-      '/repo/new.ts': { type: 'add', unified_diff: '@@ -0,0 +1 @@\n+hello\n' },
+      // Codex writes a new file's text, not a diff.
+      '/repo/new.ts': { type: 'add', content: 'hello\n' },
     },
   }, 'thread-1');
 
