@@ -287,6 +287,26 @@
       "label": "Message font",
       "description": "A font installed on this device, for example \"Microsoft YaHei\". Add fallbacks after commas. Leave empty for the default. Code keeps its monospace font.",
       "placeholder": "Default"
+    },
+    "chatFontSize": {
+      "label": "Text size",
+      "description": "Size of the text of chat messages.",
+      "options": {
+        "small": "Small",
+        "default": "Standard",
+        "large": "Large",
+        "xlarge": "Extra large"
+      }
+    },
+    "chatSidePadding": {
+      "label": "Side padding on phones",
+      "description": "Space at the left and right of messages and the input on a phone screen. Less padding fits more text.",
+      "options": {
+        "default": "Standard",
+        "narrow": "Narrow",
+        "minimal": "Minimal",
+        "none": "None"
+      }
     }
   },
   "mcpForm": {

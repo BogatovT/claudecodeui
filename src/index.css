@@ -783,6 +783,34 @@
     }
   }
 
+  /* Chat text size from Settings (shared/chatLayout). prose-sm sets the size
+     in rem and everything inside it in em, so one value scales the whole
+     message, headings and lists included. */
+  .chat-message .prose-sm {
+    font-size: var(--chat-font-size, 0.875rem);
+  }
+
+  /* Side padding of the transcript and the composer on phones, from Settings.
+     Wider screens centre a capped column and keep no padding of their own. */
+  .chat-row-padding {
+    padding-left: var(--chat-side-padding, 0.75rem);
+    padding-right: var(--chat-side-padding, 0.75rem);
+  }
+  .chat-composer-shell {
+    padding-left: var(--chat-side-padding, 0.5rem);
+    padding-right: var(--chat-side-padding, 0.5rem);
+  }
+  @media (min-width: 640px) {
+    .chat-row-padding {
+      padding-left: 0;
+      padding-right: 0;
+    }
+    .chat-composer-shell {
+      padding-left: 1rem;
+      padding-right: 1rem;
+    }
+  }
+
   /* Text wrapping improvements */
   .chat-message {
     word-wrap: break-word;

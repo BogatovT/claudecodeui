@@ -30,6 +30,10 @@ export type UserPreferences = {
   selectedProvider: string;
   /** The font names the user typed for chat messages; empty means the default. */
   chatFontFamily: string;
+  /** Chat text size (shared/chatLayout); `default` keeps the stock size. */
+  chatFontSize: string;
+  /** Side padding of the transcript on phones (shared/chatLayout). */
+  chatSidePadding: string;
 };
 
 export type UserPreferenceKey = keyof UserPreferences;
@@ -71,6 +75,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   selectedProvider: 'selected-provider',
   // Unused: this preference was never kept in localStorage.
   chatFontFamily: '',
+  chatFontSize: '',
+  chatSidePadding: '',
 };
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];
