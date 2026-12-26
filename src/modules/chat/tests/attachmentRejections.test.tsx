@@ -7,8 +7,8 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejectionNotice';
-import { MAX_CHAT_ATTACHMENT_COUNT } from '@/shared/constants';
 import type { PermissionMode, Project } from '@/shared/types';
+import { MAX_CHAT_ATTACHMENT_COUNT, MAX_CHAT_ATTACHMENT_SIZE_BYTES, MAX_CHAT_ATTACHMENT_SIZE_MB } from '@/shared/constants';
 
 /**
  * Attaching several files at once used to drop any file over the 10 MB limit
@@ -20,6 +20,8 @@ import type { PermissionMode, Project } from '@/shared/types';
 
 const PROJECT: Project = { projectId: 'project-1', displayName: 'Project One', fullPath: '/tmp/project-one' };
 const MB = 1024 * 1024;
+// Past the per-file cap, whatever the build sets it to.
+const OVER_LIMIT = MAX_CHAT_ATTACHMENT_SIZE_BYTES + 2 * MB;
 
 type ComposerState = ReturnType<typeof useChatComposerState>;
 let latest: ComposerState;
@@ -87,7 +89,7 @@ test('a file over the size limit in a multi-file pick is reported, and the rest 
   await pick([
     fileOfSize('notes.docx', 40 * 1024, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
     fileOfSize('medium.pdf', 5.5 * MB),
-    fileOfSize('large.pdf', 12 * MB),
+    fileOfSize('large.pdf', OVER_LIMIT),
   ]);
 
   await waitFor(() => assert.equal(latest.attachedFiles.length, 2));
@@ -117,14 +119,14 @@ test('a later pick that overfills the composer names the files left out', async 
 
 test('a clean pick clears the previous notice, and dismissing clears it too', async () => {
   render(<ComposerHarness />);
-  await pick([fileOfSize('large.pdf', 12 * MB)]);
+  await pick([fileOfSize('large.pdf', OVER_LIMIT)]);
   await waitFor(() => assert.equal(latest.attachmentRejections.length, 1));
 
   await pick([fileOfSize('small.pdf', MB)]);
   await waitFor(() => assert.equal(latest.attachedFiles.length, 1));
   assert.deepEqual(latest.attachmentRejections, []);
 
-  await pick([fileOfSize('large.pdf', 12 * MB)]);
+  await pick([fileOfSize('large.pdf', OVER_LIMIT)]);
   await waitFor(() => assert.equal(latest.attachmentRejections.length, 1));
   act(() => latest.dismissAttachmentRejections());
   assert.deepEqual(latest.attachmentRejections, []);
@@ -132,7 +134,7 @@ test('a clean pick clears the previous notice, and dismissing clears it too', as
 
 test('an oversized pasted image is reported rather than ignored', async () => {
   render(<ComposerHarness />);
-  const image = fileOfSize('screenshot.png', 11 * MB, 'image/png');
+  const image = fileOfSize('screenshot.png', OVER_LIMIT, 'image/png');
   act(() => {
     latest.handlePaste({
       clipboardData: {
@@ -160,7 +162,7 @@ test('the notice names each refused file with its reason and can be dismissed', 
 
   const notice = screen.getByRole('alert');
   assert.match(notice.textContent ?? '', /Couldn't attach 2 files/);
-  assert.match(notice.textContent ?? '', /large\.pdf\s*is larger than 10 MB/);
+  assert.match(notice.textContent ?? '', new RegExp(`large\\.pdf\\s*is larger than ${MAX_CHAT_ATTACHMENT_SIZE_MB} MB`));
   assert.match(notice.textContent ?? '', /note11\.txt\s*is over the 10-file limit/);
 
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));

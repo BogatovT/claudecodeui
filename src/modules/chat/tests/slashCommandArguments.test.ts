@@ -71,7 +71,8 @@ const renderComposer = () => {
 
 const renderLoadedComposer = async () => {
   const composer = renderComposer();
-  await waitFor(() => assert.equal(composer.view.result.current.slashCommandsCount, 2));
+  // The two mocked commands plus Claude's own /compact.
+  await waitFor(() => assert.equal(composer.view.result.current.slashCommandsCount, 3));
   return composer;
 };
 
