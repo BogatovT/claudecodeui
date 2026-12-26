@@ -290,24 +290,14 @@
     },
     "chatFontSize": {
       "label": "Text size",
-      "description": "Size of the text of chat messages.",
-      "options": {
-        "small": "Small",
-        "default": "Standard",
-        "large": "Large",
-        "xlarge": "Extra large"
-      }
+      "description": "Size of the text of chat messages. Standard: {{value}} px."
     },
     "chatSidePadding": {
       "label": "Side padding on phones",
-      "description": "Space at the left and right of messages and the input on a phone screen. Less padding fits more text.",
-      "options": {
-        "default": "Standard",
-        "narrow": "Narrow",
-        "minimal": "Minimal",
-        "none": "None"
-      }
-    }
+      "description": "Space between the screen edge and the messages and the input on a phone. Less padding fits more text. Standard: {{value}} px."
+    },
+    "chatLayoutReset": "Reset",
+    "chatLayoutStock": "Standard value"
   },
   "mcpForm": {
     "title": {

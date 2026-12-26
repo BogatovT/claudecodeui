@@ -5,49 +5,62 @@ import { afterEach, beforeEach, test } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
 import ChatLayoutSettingsRows from '@/modules/settings/tabs/ChatLayoutSettingsRows';
-import { applyChatLayout, readChatFontSize, writeChatFontSize, writeChatSidePadding } from '@/shared/chatLayout';
+import { applyChatLayout, readChatFontSize, readChatSidePadding, writeChatFontSize, writeChatSidePadding } from '@/shared/chatLayout';
+import { writeUserPreference } from '@/shared/userSettings';
 
 /**
- * Chat text size and the phone side padding are chosen in Settings next to
- * the message font and reach the page as two CSS variables, leaving the
- * layout itself alone. The code editor's "Font Size" never touched the chat.
+ * Chat text size and the phone side padding are chosen in pixels next to the
+ * message font. The first version offered named steps and only moved each
+ * row's 12px, so "no padding" still left the transcript's own 8px; a chosen
+ * padding now replaces the whole space (data-chat-side-padding in index.css).
  */
 
-const root = () => document.documentElement.style;
+const root = () => document.documentElement;
 
 beforeEach(() => {
-  writeChatFontSize('default');
-  writeChatSidePadding('default');
+  writeChatFontSize(null);
+  writeChatSidePadding(null);
   applyChatLayout();
 });
 
 afterEach(async () => { await i18n.changeLanguage('en'); });
 
-test('the defaults leave the stock layout untouched', () => {
-  assert.equal(root().getPropertyValue('--chat-font-size'), '');
-  assert.equal(root().getPropertyValue('--chat-side-padding'), '');
+test('the stock layout sets nothing', () => {
+  assert.equal(root().style.getPropertyValue('--chat-font-size'), '');
+  assert.equal(root().style.getPropertyValue('--chat-side-padding'), '');
+  assert.equal(root().hasAttribute('data-chat-side-padding'), false);
 });
 
-test('a choice becomes the CSS variables, and an unknown stored value falls back', () => {
-  writeChatFontSize('large');
-  writeChatSidePadding('none');
+test('pixel values reach the page, zero padding included, and are kept in range', () => {
+  writeChatFontSize(17);
+  writeChatSidePadding(0);
   applyChatLayout();
-  assert.equal(root().getPropertyValue('--chat-font-size'), '1rem');
-  assert.equal(root().getPropertyValue('--chat-side-padding'), '0px');
+  assert.equal(root().style.getPropertyValue('--chat-font-size'), '17px');
+  assert.equal(root().style.getPropertyValue('--chat-side-padding'), '0px');
+  assert.equal(root().hasAttribute('data-chat-side-padding'), true);
 
-  writeChatFontSize('gigantic' as never);
-  assert.equal(readChatFontSize(), 'default');
+  writeChatFontSize(99);
+  assert.equal(readChatFontSize(), 24);
 });
 
-test('the settings rows show both choices in Russian and store a change', async () => {
+test('the named steps stored by the first version are read as pixels', () => {
+  writeUserPreference('chatSidePadding', 'none');
+  writeUserPreference('chatFontSize', 'large');
+  assert.equal(readChatSidePadding(), 0);
+  assert.equal(readChatFontSize(), 16);
+});
+
+test('the sliders show pixels in Russian, store a change and reset to the stock layout', async () => {
   await i18n.changeLanguage('ru');
   render(<ChatLayoutSettingsRows />);
-  const size = screen.getByLabelText('Размер текста') as HTMLSelectElement;
-  const padding = screen.getByLabelText('Боковые отступы на телефоне') as HTMLSelectElement;
-  assert.ok(screen.getByRole('option', { name: 'Крупный' }));
-  fireEvent.change(padding, { target: { value: 'narrow' } });
-  fireEvent.change(size, { target: { value: 'small' } });
-  applyChatLayout();
-  assert.equal(root().getPropertyValue('--chat-side-padding'), '6px');
-  assert.equal(root().getPropertyValue('--chat-font-size'), '0.8125rem');
+  const padding = screen.getByLabelText('Боковые отступы на телефоне') as HTMLInputElement;
+  assert.equal(padding.value, '20');
+  assert.ok(screen.getAllByText('20 px').length > 0);
+
+  fireEvent.change(padding, { target: { value: '4' } });
+  assert.equal(readChatSidePadding(), 4);
+  assert.ok(screen.getByText('4 px'));
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Сбросить' })[1]);
+  assert.equal(readChatSidePadding(), null);
 });

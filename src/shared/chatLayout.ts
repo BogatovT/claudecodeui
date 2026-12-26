@@ -1,68 +1,78 @@
 import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
 
 /**
- * The size of chat text and the side padding of the transcript, chosen in
- * Settings next to the message font.
+ * The size of chat text and the side padding of the transcript on phones,
+ * chosen in Settings next to the message font, both in pixels.
  *
  * Shared because the settings dialog writes them and the chat applies them.
  * Both become CSS variables on the root element (read by index.css), so the
- * layout itself stays as it is and only these two values move.
+ * layout itself stays as it is and only these values move. `null` means the
+ * stock layout.
  */
 
-export const CHAT_FONT_SIZES = ['small', 'default', 'large', 'xlarge'] as const;
-export type ChatFontSize = (typeof CHAT_FONT_SIZES)[number];
+/** Message text size: prose-sm, what the chat always had, is 14px. */
+export const CHAT_FONT_SIZE_RANGE = { min: 11, max: 24, stock: 14 } as const;
 
-/** Message text size; `default` is the prose-sm size the chat always had. */
-const FONT_SIZE_CSS: Record<ChatFontSize, string | null> = {
-  small: '0.8125rem',
-  default: null,
-  large: '1rem',
-  xlarge: '1.125rem',
-};
+/**
+ * Side space on a phone between the screen edge and the messages (and the
+ * input). Stock: the transcript's own 8px plus each row's 12px, and 8px for
+ * the input.
+ */
+export const CHAT_SIDE_PADDING_RANGE = { min: 0, max: 32, stock: 20 } as const;
 
-export const CHAT_SIDE_PADDINGS = ['default', 'narrow', 'minimal', 'none'] as const;
-export type ChatSidePadding = (typeof CHAT_SIDE_PADDINGS)[number];
-
-/** Side padding of messages and the composer on phones; `default` keeps the stock 12px / 8px. */
-const SIDE_PADDING_CSS: Record<ChatSidePadding, string | null> = {
-  default: null,
-  narrow: '6px',
-  minimal: '2px',
-  none: '0px',
-};
+// What the first version of these settings stored (named steps).
+const LEGACY_FONT_SIZES: Record<string, number | null> = { small: 13, default: null, large: 16, xlarge: 18 };
+const LEGACY_SIDE_PADDINGS: Record<string, number | null> = { default: null, narrow: 6, minimal: 2, none: 0 };
 
 const FONT_SIZE_VARIABLE = '--chat-font-size';
 const SIDE_PADDING_VARIABLE = '--chat-side-padding';
+/** Set on <html> while a side padding is chosen; index.css hands the whole padding to it. */
+const SIDE_PADDING_ATTRIBUTE = 'data-chat-side-padding';
 
-const pick = <T extends string>(values: readonly T[], stored: unknown, fallback: T): T => (
-  typeof stored === 'string' && (values as readonly string[]).includes(stored) ? stored as T : fallback
-);
-
-/** The stored text size; `default` when never chosen or unknown. */
-export function readChatFontSize(): ChatFontSize {
-  return pick(CHAT_FONT_SIZES, readUserPreference<unknown>('chatFontSize', 'default'), 'default');
-}
-
-export function writeChatFontSize(value: ChatFontSize): void {
-  writeUserPreference('chatFontSize', value);
-}
-
-/** The stored side padding; `default` when never chosen or unknown. */
-export function readChatSidePadding(): ChatSidePadding {
-  return pick(CHAT_SIDE_PADDINGS, readUserPreference<unknown>('chatSidePadding', 'default'), 'default');
-}
-
-export function writeChatSidePadding(value: ChatSidePadding): void {
-  writeUserPreference('chatSidePadding', value);
-}
-
-const setVariable = (name: string, value: string | null) => {
-  if (value) document.documentElement.style.setProperty(name, value);
-  else document.documentElement.style.removeProperty(name);
+const readPixels = (
+  stored: unknown,
+  legacy: Record<string, number | null>,
+  range: { min: number; max: number },
+): number | null => {
+  if (typeof stored === 'string' && stored in legacy) return legacy[stored];
+  const value = typeof stored === 'number' ? stored : typeof stored === 'string' ? Number(stored) : Number.NaN;
+  if (!Number.isFinite(value)) return null;
+  return Math.min(range.max, Math.max(range.min, Math.round(value)));
 };
 
-/** Puts both choices on the page, or takes them off for the defaults. Called by useChatFontFamily. */
+/** The chosen text size in px, or null for the stock size. */
+export function readChatFontSize(): number | null {
+  return readPixels(readUserPreference<unknown>('chatFontSize', null), LEGACY_FONT_SIZES, CHAT_FONT_SIZE_RANGE);
+}
+
+/** Stores a text size in px; null returns to the stock size. */
+export function writeChatFontSize(value: number | null): void {
+  writeUserPreference('chatFontSize', value === null ? null : readPixels(value, {}, CHAT_FONT_SIZE_RANGE));
+}
+
+/** The chosen side padding in px, or null for the stock padding. */
+export function readChatSidePadding(): number | null {
+  return readPixels(readUserPreference<unknown>('chatSidePadding', null), LEGACY_SIDE_PADDINGS, CHAT_SIDE_PADDING_RANGE);
+}
+
+/** Stores a side padding in px; null returns to the stock padding. */
+export function writeChatSidePadding(value: number | null): void {
+  writeUserPreference('chatSidePadding', value === null ? null : readPixels(value, {}, CHAT_SIDE_PADDING_RANGE));
+}
+
+/** Puts both choices on the page, or takes them off for the stock layout. Called by useChatFontFamily. */
 export function applyChatLayout(): void {
-  setVariable(FONT_SIZE_VARIABLE, FONT_SIZE_CSS[readChatFontSize()]);
-  setVariable(SIDE_PADDING_VARIABLE, SIDE_PADDING_CSS[readChatSidePadding()]);
+  const root = document.documentElement;
+  const fontSize = readChatFontSize();
+  if (fontSize === null) root.style.removeProperty(FONT_SIZE_VARIABLE);
+  else root.style.setProperty(FONT_SIZE_VARIABLE, `${fontSize}px`);
+
+  const sidePadding = readChatSidePadding();
+  if (sidePadding === null) {
+    root.style.removeProperty(SIDE_PADDING_VARIABLE);
+    root.removeAttribute(SIDE_PADDING_ATTRIBUTE);
+  } else {
+    root.style.setProperty(SIDE_PADDING_VARIABLE, `${sidePadding}px`);
+    root.setAttribute(SIDE_PADDING_ATTRIBUTE, '');
+  }
 }
