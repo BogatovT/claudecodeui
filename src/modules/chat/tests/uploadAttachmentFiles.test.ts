@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
+import { api } from '@/shared/api';
 
 const REQUEST_ID = '12345678-1234-4234-8234-123456789abc';
 const SERVER_ID = 'abcdefab-1234-4234-8234-123456789abc';
@@ -12,7 +13,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('chat attachment upload failures', () => {
   it('does not make a request for an empty selection', async () => {
@@ -78,5 +79,33 @@ describe('chat attachment upload failures', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(body)));
     await expect(uploadAttachmentFiles(files(), REQUEST_ID)).rejects.toThrow('File upload returned an incomplete result');
     expect(console.warn).toHaveBeenCalledWith(expect.objectContaining({ phase: 'metadata', status: 200 }));
+  });
+});
+
+describe('files together larger than one request may be', () => {
+  const sized = (name: string, megabytes: number) => {
+    const file = new File(['x'], name);
+    Object.defineProperty(file, 'size', { value: megabytes * 1024 * 1024 });
+    return file;
+  };
+
+  it('go in several requests, in order, with one progress over all of them', async () => {
+    const sentNames: string[][] = [];
+    vi.spyOn(api.assets, 'uploadFiles').mockImplementation(async (formData, _id, onProgress) => {
+      const names = (formData.getAll('files') as File[]).map((file) => file.name);
+      sentNames.push(names);
+      onProgress?.(1024 * 1024, 1024 * 1024);
+      return json({ attachments: names.map((name) => ({ name })) });
+    });
+    const progress: number[] = [];
+    const result = await uploadAttachmentFiles(
+      [sized('a', 30), sized('b', 20), sized('c', 1), sized('d', 50)],
+      REQUEST_ID,
+      (sent, total) => { progress.push(sent / total); },
+    );
+
+    expect(sentNames).toEqual([['a', 'b'], ['c'], ['d']]);
+    expect(result).toEqual([{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }]);
+    expect(progress).toEqual([1 / 101, 51 / 101, 52 / 101]);
   });
 });

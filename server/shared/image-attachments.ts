@@ -368,6 +368,42 @@ type ClaudeContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
+/** Largest image sent inline to Claude; base64 adds a third on top of it. */
+export const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Most image bytes one Claude message carries inline. */
+export const MAX_INLINE_IMAGES_TOTAL_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Used by the Claude runtime to decide which images of a turn travel inside
+ * the message. Inline images are base64 in one JSON line, and they are sent
+ * again with every later request of the conversation, so a few large photos
+ * would outgrow the API's request (ten of 40 MB do not even fit in one
+ * JavaScript string). Images past the limits are named by path instead, like
+ * any other attached file, and Claude opens them with its own reading tool.
+ */
+export async function splitInlineImages(
+  images: unknown,
+  cwd?: string,
+): Promise<{ inline: ImageAttachmentDescriptor[]; byPath: ImageAttachmentDescriptor[] }> {
+  const inline: ImageAttachmentDescriptor[] = [];
+  const byPath: ImageAttachmentDescriptor[] = [];
+  let total = 0;
+  for (const descriptor of normalizeImageDescriptors(images)) {
+    const resolvedPath = resolveImageAbsolutePath(cwd, descriptor.path);
+    // A path outside the allowed roots stays inline, where the content builder refuses it.
+    const size = isAllowedImageSourcePath(resolvedPath, cwd)
+      ? await fs.stat(resolvedPath).then((stats) => stats.size, () => 0)
+      : 0;
+    if (size > MAX_INLINE_IMAGE_BYTES || total + size > MAX_INLINE_IMAGES_TOTAL_BYTES) {
+      byPath.push(descriptor);
+    } else {
+      total += size;
+      inline.push(descriptor);
+    }
+  }
+  return { inline, byPath };
+}
+
 /**
  * Builds the Claude user-message content list: the prompt text followed by one
  * base64 `image` block per attachment. Images the Claude API cannot accept
