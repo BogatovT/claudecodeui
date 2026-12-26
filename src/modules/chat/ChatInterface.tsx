@@ -20,6 +20,7 @@ import type {
   SessionNavigationOptions,
 } from '@/shared/types';
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { isLastUserRequest } from '@/modules/chat/utils/retryRequest';
 import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useForkFromMessage } from '@/modules/chat/hooks/useForkFromMessage';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
@@ -162,7 +163,6 @@ function ChatInterface({
     newSessionTrigger,
     processingSessions,
     onSessionIdle,
-    resetStreamingState,
     statusCheckSentAtRef,
     lastSeqRef,
     lastRunIdRef,
@@ -351,6 +351,7 @@ function ChatInterface({
     onClearContext: handleClearContext,
     scrollToBottom,
     addMessage,
+    removeEcho: sessionStore.removeEcho,
     setIsUserScrolledUp,
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
@@ -539,16 +540,7 @@ function ChatInterface({
    * sent again at the end. The composer is left as it is.
    */
   const handleRetryMessage = useCallback((message: ChatMessage) => {
-    let lastUserMessage: ChatMessage | undefined;
-    for (let index = chatMessages.length - 1; index >= 0; index -= 1) {
-      if (chatMessages[index].type === 'user') {
-        lastUserMessage = chatMessages[index];
-        break;
-      }
-    }
-    const isLast = lastUserMessage === message
-      || Boolean(message.transcriptAnchorId && lastUserMessage?.transcriptAnchorId === message.transcriptAnchorId);
-    retryMessage(message, isLast);
+    retryMessage(message, isLastUserRequest(chatMessages, message));
   }, [chatMessages, retryMessage]);
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;

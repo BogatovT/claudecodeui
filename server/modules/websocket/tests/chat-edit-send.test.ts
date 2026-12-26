@@ -353,3 +353,59 @@ test('a provider that has to branch to rewind is rewound before the run, not dur
     assert.equal(truncatedBeforeRewind, true);
   }, CODEX_TRANSCRIPT_ROWS);
 });
+
+test('a Retry from a tab that missed newer turns is refused before anything is cut', async () => {
+  for (const [provider, rows, stale, last] of [
+    ['claude', TRANSCRIPT_ROWS, 'e-u1', 'e-u2'],
+    ['codex', CODEX_TRANSCRIPT_ROWS, 'turn-a', 'turn-b'],
+  ] as const) {
+    await withGateway(provider, async ({ socket, runs }) => {
+      const retry = (anchorId: string, clientRequestId: string) => socket.emit('message', JSON.stringify({
+        type: 'chat.edit-send', sessionId: SESSION_ID, anchorId, onlyIfLast: true, content: 'again', clientRequestId,
+      }));
+      retry(stale, `retry-stale-${provider}`);
+      await settle();
+      assert.equal(runs.length, 0);
+      assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+      const refusal = socket.frames.find((frame) => frame.kind === 'protocol_error');
+      assert.deepEqual([refusal?.code, refusal?.clientRequestId], ['NOT_LAST_MESSAGE', `retry-stale-${provider}`]);
+      // The refused run is over, so the session takes the next message.
+      assert.notEqual(chatRunRegistry.getRun(SESSION_ID)?.status, 'running');
+
+      if (provider === 'claude') {
+        retry(last, 'retry-last');
+        await settle();
+        assert.equal(runs.length, 1);
+        assert.equal(runs[0].options.resumeAnchorId, 'e-a1');
+      }
+    }, [...rows]);
+  }
+});
+
+test('a replacement that would lose an attachment is refused with the history intact', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', content: 'Describe this',
+      clientRequestId: 'retry-image', options: { attachments: [{ data: 'data:image/png;base64,AA==' }] },
+    }));
+    await settle();
+    assert.equal(runs.length, 0);
+    assert.equal(socket.frames.some((frame) => frame.kind === 'history_truncated'), false);
+    assert.ok(socket.frames.some((frame) => frame.code === 'ATTACHMENT_UNAVAILABLE'));
+  });
+});
+
+test('a send repeated under the same id does not run the turn twice', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const send = () => socket.emit('message', JSON.stringify({
+      type: 'chat.send', sessionId: SESSION_ID, content: 'once', clientRequestId: 'same-send',
+    }));
+    send();
+    await settle();
+    send();
+    await settle();
+    assert.equal(runs.length, 1);
+    const acks = socket.frames.filter((frame) => frame.kind === 'chat_send_received');
+    assert.deepEqual(acks.map((ack) => [ack.duplicate, ack.isProcessing]), [[undefined, undefined], [true, false]]);
+  });
+});

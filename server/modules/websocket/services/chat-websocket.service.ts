@@ -234,6 +234,39 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
   );
 }
 
+/** Whether every attachment the client listed can reach the provider. */
+function hasAllAttachments(clientOptions: AnyRecord): boolean {
+  const verifiedPaths = new Set(readVerifiedAttachments(clientOptions).map((descriptor) => descriptor.path));
+  return [clientOptions.images, clientOptions.files, clientOptions.attachments]
+    .flatMap((list) => (Array.isArray(list) ? list as unknown[] : []))
+    .every((entry) => {
+      const [descriptor] = normalizeAttachmentDescriptors([entry]);
+      return Boolean(descriptor) && verifiedPaths.has(descriptor.path);
+    });
+}
+
+/**
+ * Sends that have already started a run, by user and `clientRequestId`. A
+ * client that got no confirmation repeats the send under the same id; when the
+ * first one did arrive, the repeat must not run the turn a second time.
+ * Bounded, oldest first: a repeat follows its original within minutes.
+ */
+const startedRequests = new Map<string, string>();
+const MAX_STARTED_REQUESTS = 500;
+
+function readRequestKey(userId: string | number | null, data: AnyRecord): string | null {
+  return typeof data.clientRequestId === 'string' && data.clientRequestId
+    ? `${userId ?? ''}:${data.clientRequestId.slice(0, 100)}`
+    : null;
+}
+
+function rememberStartedRequest(key: string, sessionId: string): void {
+  startedRequests.set(key, sessionId);
+  if (startedRequests.size > MAX_STARTED_REQUESTS) {
+    startedRequests.delete(startedRequests.keys().next().value as string);
+  }
+}
+
 /**
  * Returns the error to show when a turn's working directory is not a folder on
  * this machine, or null when the turn can start there.
@@ -313,6 +346,11 @@ async function dispatchRun(
       );
     }
     return { started: false, error: 'A run is already in progress for this session.' };
+  }
+
+  const requestKey = readRequestKey(userId, data);
+  if (requestKey) {
+    rememberStartedRequest(requestKey, sessionId);
   }
 
   const clientOptions = (data.options ?? {}) as AnyRecord;
@@ -572,6 +610,19 @@ async function handleChatEditSend(
     return;
   }
 
+  // Replacing drops the original from the conversation, so a replacement that
+  // would arrive without one of its attachments is refused up front.
+  if (!hasAllAttachments((data.options ?? {}) as AnyRecord)) {
+    sendProtocolError(
+      ws,
+      'ATTACHMENT_UNAVAILABLE',
+      'An attachment of this message is no longer available, so the message was not replaced. Attach the file again.',
+      sessionId,
+      { clientRequestId: data.clientRequestId },
+    );
+    return;
+  }
+
   let resumeThroughId: string | null;
   try {
     const anchor = await sessionsService.resolveEditAnchor(sessionId, anchorId);
@@ -616,6 +667,14 @@ async function handleChatEditSend(
       ? {}
       : { resumeAnchorId: resumeThroughId ?? undefined, resumeFromScratch: resumeThroughId === null },
     async (run) => {
+      // Retry replaces the last request only. Checked now that the session is
+      // reserved: no other turn can slip in between this read and the cut.
+      if (data.onlyIfLast === true && !(await sessionsService.isLastUserMessage(sessionId, anchorId))) {
+        const message = 'The chat has newer messages, so this one was not replaced.';
+        sendProtocolError(ws, 'NOT_LAST_MESSAGE', message, sessionId, { clientRequestId: data.clientRequestId });
+        throw new Error(message);
+      }
+
       // Emitted through the run's writer so it is sequenced and replayed like
       // any other event — a second tab watching this session has to truncate
       // too.
@@ -1012,12 +1071,21 @@ export function handleChatConnection(
       // over a connection that had silently died looked the same as a slow
       // start, and the composer had already let go of the text.
       if ((messageType === 'chat.send' || messageType === 'chat.edit-send') && typeof data.clientRequestId === 'string') {
+        const startedIn = startedRequests.get(readRequestKey(userId, data) ?? '');
         sendJson(ws, {
           kind: 'chat_send_received',
           clientRequestId: data.clientRequestId.slice(0, 100),
           sessionId: typeof data.sessionId === 'string' ? data.sessionId : null,
           timestamp: new Date().toISOString(),
+          // The first copy of this send arrived after all: its run is the one
+          // to show, and nothing is started for the repeat.
+          ...(startedIn !== undefined
+            ? { duplicate: true, isProcessing: chatRunRegistry.getRun(startedIn)?.status === 'running' }
+            : {}),
         });
+        if (startedIn !== undefined) {
+          return;
+        }
       }
 
       switch (messageType) {

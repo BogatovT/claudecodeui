@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
@@ -134,6 +135,15 @@ export function useChatRealtimeHandlers({
   // notification sound before React finishes a rerender.
   const pendingPermissionRequestsRef = useRef(pendingPermissionRequests);
 
+  // Refusals the reader is expected to act on are worded in their language.
+  const { t } = useTranslation('chat');
+  const describeProtocolErrorRef = useRef((_msg: ServerEvent): string => '');
+  describeProtocolErrorRef.current = (msg) => {
+    if (msg.code === 'NOT_LAST_MESSAGE') return t('input.sendFailed.notLast');
+    if (msg.code === 'ATTACHMENT_UNAVAILABLE') return t('input.sendFailed.attachment');
+    return String(msg.error || 'Request failed');
+  };
+
   useEffect(() => {
     pendingPermissionRequestsRef.current = pendingPermissionRequests;
   }, [pendingPermissionRequests]);
@@ -174,6 +184,12 @@ export function useChatRealtimeHandlers({
       // The server got a send: the composer stops waiting for it.
       if (msg.kind === 'chat_send_received') {
         confirmSendAck((msg as { clientRequestId?: unknown }).clientRequestId);
+        // A repeated send whose first copy had arrived after all: nothing new
+        // was started, so show how the first one stands.
+        if (msg.duplicate === true && typeof msg.sessionId === 'string') {
+          if (!msg.isProcessing) onSessionIdle?.(msg.sessionId);
+          void requestLatestMessages(msg.sessionId, isActiveRef.current);
+        }
         return;
       }
 
@@ -191,6 +207,11 @@ export function useChatRealtimeHandlers({
           // A new run: its seq starts over, so the cursor does too.
           runs.set(sid, runId);
           lastSeqRef.current.set(sid, msg.seq);
+          // Text left from a run whose end never got here is not the start of
+          // this run's reply.
+          clearTimeout(streamTimersRef.current.get(sid));
+          streamTimersRef.current.delete(sid);
+          accumulatedStreamsRef.current.delete(sid);
         } else {
           const known = lastSeqRef.current.get(sid) ?? 0;
           // The same run sent this one already: a second subscribe (a
@@ -305,6 +326,11 @@ export function useChatRealtimeHandlers({
               return;
             }
           }
+          // Nothing was replaced, so the original stands where the echo of its
+          // Retry would repeat it.
+          if (sid && msg.code === 'NOT_LAST_MESSAGE' && typeof msg.clientRequestId === 'string') {
+            sessionStore.removeEcho(sid, msg.clientRequestId);
+          }
           if (sid) {
             // Surface the failure in the conversation and stop the spinner —
             // the run never started (or was rejected), so no `complete` follows.
@@ -319,7 +345,7 @@ export function useChatRealtimeHandlers({
               timestamp: serverNowIso(),
               provider,
               kind: 'error',
-              content: String(msg.error || 'Request failed'),
+              content: describeProtocolErrorRef.current(msg),
             } as NormalizedMessage);
           }
           return;

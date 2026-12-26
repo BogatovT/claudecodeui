@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { beforeEach, test, vi } from 'vitest';
 
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
+import { promptSuggestionStore } from '@/modules/chat/hooks/usePromptSuggestion';
 import { confirmSendAck } from '@/modules/chat/utils/sendAcks';
-import { resetChatDrafts } from '@/shared/chatDrafts';
+import { readDraftText, resetChatDrafts } from '@/shared/chatDrafts';
 import type { PermissionMode, Project, ProjectSession } from '@/shared/types';
 
 /**
@@ -23,8 +25,10 @@ const SESSION: ProjectSession = { id: 'session-delivery' };
 // The real wait is 8 s; the tests wait 50 ms.
 vi.mock('@/modules/chat/utils/sendAcks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/modules/chat/utils/sendAcks')>();
-  return { ...actual, expectSendAck: (id: string, onTimeout: () => void) => actual.expectSendAck(id, onTimeout, 50) };
+  return { ...actual, expectSendAck: (id: string, onTimeout: Parameters<typeof actual.expectSendAck>[1]) => actual.expectSendAck(id, onTimeout, 50) };
 });
+
+const uploadFiles = vi.fn();
 
 vi.mock('@/shared/api', () => {
   const okJson = (data: unknown) => Promise.resolve({ ok: true, json: async () => data });
@@ -38,13 +42,15 @@ vi.mock('@/shared/api', () => {
         savePreferences: () => okJson({ success: true, preferences: {} }),
       },
       commands: { list: () => okJson({ success: true, commands: [] }) },
+      assets: { uploadFiles: (...args: unknown[]) => uploadFiles(...args) },
       providers: {
+        createSession: () => okJson({ data: { sessionId: 'allocated' } }),
         skills: () => okJson({ success: true, skills: [] }),
         sessionPromptSuggestion: () => okJson({ success: true, data: { suggestion: null } }),
         dismissSessionPromptSuggestion: () => okJson({ success: true }),
       },
       files: { search: () => okJson({ success: true, files: [] }) },
-      getFiles: () => okJson({ success: true, data: [] }),
+      getFiles: () => okJson([]),
     },
   };
 });
@@ -52,11 +58,12 @@ vi.mock('@/shared/api', () => {
 const render = (sendMessage: (frame: unknown) => boolean) => {
   const addMessage = vi.fn();
   const onSessionIdle = vi.fn();
-  const view = renderHook(() => useChatComposerState({
+  const removeEcho = vi.fn();
+  const view = renderHook(({ session }: { session: ProjectSession }) => useChatComposerState({
     routeSessionId: null,
     selectedProject: PROJECT,
-    selectedSession: SESSION,
-    currentSessionId: SESSION.id,
+    selectedSession: session,
+    currentSessionId: session.id,
     provider: 'claude',
     permissionMode: 'default',
     cyclePermissionMode: () => undefined,
@@ -70,10 +77,11 @@ const render = (sendMessage: (frame: unknown) => boolean) => {
     onSessionIdle,
     scrollToBottom: () => undefined,
     addMessage,
+    removeEcho,
     setIsUserScrolledUp: () => undefined,
     setPendingPermissionRequests: () => undefined,
-  }));
-  return { view, addMessage, onSessionIdle };
+  }), { initialProps: { session: SESSION } });
+  return { view, addMessage, onSessionIdle, removeEcho };
 };
 
 const enter = { key: 'Enter', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, nativeEvent: { isComposing: false }, preventDefault: () => {} } as unknown as KeyboardEvent<HTMLTextAreaElement>;
@@ -83,7 +91,20 @@ const send = async (view: ReturnType<typeof render>['view'], text: string) => {
   await act(async () => { view.result.current.handleKeyDown(enter); });
 };
 
-beforeEach(() => { localStorage.clear(); resetChatDrafts(); });
+beforeEach(() => { localStorage.clear(); resetChatDrafts(); uploadFiles.mockReset(); });
+
+type SentFrame = {
+  type: string;
+  clientRequestId: string;
+  anchorId?: string;
+  onlyIfLast?: boolean;
+  content: string;
+  options: { attachments: { path?: string }[] };
+};
+const frames = (sendMessage: { mock: { calls: unknown[][] } }) => (
+  sendMessage.mock.calls.map(([frame]) => frame as SentFrame)
+);
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => { setTimeout(resolve, ms); }); });
 
 test('with no open socket the text stays in the composer and an error says why', async () => {
   const sendMessage = vi.fn((_frame: unknown) => false);
@@ -139,4 +160,163 @@ test('Retry replaces the last message in place and sends an earlier one again, l
   assert.deepEqual([again.type, again.anchorId, again.content], ['chat.send', undefined, 'Старый запрос']);
 
   assert.equal(view.result.current.input, 'half-typed draft');
+});
+
+test('the first message of a chat stays readable when the chat was created but the socket is closed', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => false);
+  const view = renderHook(() => {
+    const [id, setId] = useState<string | null>(null);
+    return useChatComposerState({
+      routeSessionId: id,
+      selectedProject: PROJECT,
+      selectedSession: id ? { id } : null,
+      currentSessionId: id,
+      provider: 'claude',
+      permissionMode: 'default',
+      cyclePermissionMode: () => undefined,
+      resolvePermissionModeForProvider: () => 'default' as PermissionMode,
+      currentProviderModel: 'test-model',
+      currentProviderEffort: 'medium',
+      isLoading: false,
+      canAbortSession: false,
+      tokenBudget: null,
+      sendMessage,
+      onSessionEstablished: setId,
+      scrollToBottom: () => undefined,
+      addMessage: () => undefined,
+      setIsUserScrolledUp: () => undefined,
+      setPendingPermissionRequests: () => undefined,
+    });
+  });
+  await act(async () => { view.result.current.setInput('first message'); });
+  await act(async () => { view.result.current.handleKeyDown(enter); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+
+  // Left under the project, the next new chat would have opened with it.
+  assert.deepEqual(
+    [view.result.current.input, readDraftText('allocated'), readDraftText('project:project-1')],
+    ['first message', 'first message', ''],
+  );
+});
+
+test('an unconfirmed edit comes back as an edit and is repeated under the same id', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, removeEcho } = render(sendMessage);
+  await act(async () => {
+    view.result.current.beginEditMessage({ type: 'user', content: 'old', timestamp: new Date(), transcriptAnchorId: 'a1' });
+  });
+  await send(view, 'replacement');
+  await waitFor(() => assert.equal(view.result.current.input, 'replacement'));
+  const [first] = frames(sendMessage);
+  assert.deepEqual(removeEcho.mock.calls, [[SESSION.id, first.clientRequestId]], 'the text is in one place, not two');
+
+  await act(async () => { view.result.current.handleKeyDown(enter); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  const [, second] = frames(sendMessage);
+  // The first one may have arrived after all; the server tells by the id.
+  assert.deepEqual([second.type, second.anchorId, second.clientRequestId], ['chat.edit-send', 'a1', first.clientRequestId]);
+  confirmSendAck(second.clientRequestId);
+});
+
+test('a changed text after an unconfirmed send is a new message with its own id', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await send(view, 'hello');
+  await waitFor(() => assert.equal(view.result.current.input, 'hello'));
+  await send(view, 'hello again');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  const [first, second] = frames(sendMessage);
+  assert.notEqual(second.clientRequestId, first.clientRequestId);
+  confirmSendAck(second.clientRequestId);
+});
+
+test('a confirmation that comes late takes the text back out of the composer', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  await send(view, 'hello');
+  await waitFor(() => assert.equal(view.result.current.input, 'hello'));
+  await act(async () => { confirmSendAck(frames(sendMessage)[0].clientRequestId); });
+
+  assert.equal(view.result.current.input, '');
+  const last = addMessage.mock.calls.at(-1)?.[0];
+  assert.deepEqual([last.type, last.content], ['user', 'hello'], 'and the message is back in the chat');
+});
+
+test('an unconfirmed send leaves a newer draft alone and keeps its own row for Retry', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage, removeEcho } = render(sendMessage);
+  await send(view, 'first');
+  await act(async () => { view.result.current.setInput('typed since'); });
+  await waitFor(() => assert.ok(addMessage.mock.calls.some(([message]) => message.type === 'error')));
+
+  assert.equal(view.result.current.input, 'typed since');
+  assert.equal(removeEcho.mock.calls.length, 0, 'its row is the only place left with the text');
+
+  const echo = addMessage.mock.calls[0][0];
+  await act(async () => { view.result.current.retryMessage(echo, true); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  const [first, second] = frames(sendMessage);
+  assert.deepEqual([second.content, second.clientRequestId], ['first', first.clientRequestId]);
+  assert.deepEqual(removeEcho.mock.calls, [[SESSION.id, first.clientRequestId]], 'the repeat takes the place of the first');
+  confirmSendAck(second.clientRequestId);
+});
+
+test('an edit lost while another chat is open waits in its own chat', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await act(async () => {
+    view.result.current.beginEditMessage({ type: 'user', content: 'old', timestamp: new Date(), transcriptAnchorId: 'a1' });
+  });
+  await send(view, 'replacement');
+  await act(async () => { view.rerender({ session: { id: 'other' } }); });
+  await wait(120);
+  assert.equal(view.result.current.input, '');
+  assert.equal(view.result.current.editingAnchorId, null);
+
+  await act(async () => { view.rerender({ session: SESSION }); });
+  assert.deepEqual([view.result.current.input, view.result.current.editingAnchorId], ['replacement', 'a1']);
+});
+
+test('/compact keeps the suggestion for the next prompt', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await act(async () => { promptSuggestionStore.set(SESSION.id, 'run tests'); });
+  await send(view, '/compact keep examples');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  confirmSendAck(frames(sendMessage)[0].clientRequestId);
+  assert.equal(promptSuggestionStore.get(SESSION.id), 'run tests');
+
+  await send(view, 'go on');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  confirmSendAck(frames(sendMessage)[1].clientRequestId);
+  assert.equal(promptSuggestionStore.get(SESSION.id), null);
+});
+
+const messageWithEmbeddedImage = {
+  type: 'user', content: 'Describe this', timestamp: new Date(), transcriptAnchorId: 'last',
+  images: [{ data: 'data:image/png;base64,AA==' }],
+} as never;
+
+test('Retry uploads an image the history only embeds, and asks to replace the last message only', async () => {
+  uploadFiles.mockResolvedValue(new Response(JSON.stringify({ attachments: [{ name: 'image-1.png', path: '/stored/image-1.png' }] })));
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await act(async () => { view.result.current.retryMessage(messageWithEmbeddedImage, true); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  const [sent] = frames(sendMessage);
+  confirmSendAck(sent.clientRequestId);
+
+  assert.deepEqual([sent.type, sent.anchorId, sent.onlyIfLast], ['chat.edit-send', 'last', true]);
+  assert.deepEqual(sent.options.attachments.map(({ path }) => path), ['/stored/image-1.png']);
+});
+
+test('Retry sends nothing when the image cannot be restored', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  uploadFiles.mockRejectedValue(new TypeError('offline'));
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  await act(async () => { view.result.current.retryMessage(messageWithEmbeddedImage, true); });
+  await waitFor(() => assert.ok(addMessage.mock.calls.some(([message]) => message.type === 'error')));
+  assert.equal(sendMessage.mock.calls.length, 0);
 });
