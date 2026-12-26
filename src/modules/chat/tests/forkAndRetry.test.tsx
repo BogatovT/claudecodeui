@@ -56,6 +56,7 @@ test('the fork button spins and the retry button is offered on the reader\'s mes
     <UiPreferencesProvider>
       <MessageComponent
         message={message}
+        prevMessage={null}
         createDiff={(() => []) as never}
         provider="claude"
         onForkFromMessage={() => undefined}

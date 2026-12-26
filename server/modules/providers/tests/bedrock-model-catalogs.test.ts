@@ -233,7 +233,7 @@ const MANTLE_TARGET: BedrockTarget = { endpoint: 'mantle', profile: 'example-pro
 
 const MANTLE_CLI_CATALOG = {
   models: [
-    cliModel('openai.gpt-6.2-sol', 'GPT-6.2 Sol', { efforts: ['low', 'medium', 'high', 'xhigh'] }),
+    cliModel('openai.gpt-6.9-sol', 'GPT-6.9 Sol', { efforts: ['low', 'medium', 'high', 'xhigh'] }),
     cliModel('openai.gpt-6-astra', 'GPT-6-Astra'),
     cliModel('openai.gpt-6-luna', 'GPT-6 Luna'),
     cliModel('openai.gpt-5.5', 'GPT-5.5'),
@@ -244,7 +244,7 @@ const MANTLE_CLI_CATALOG = {
 const MANTLE_ANSWERS: BedrockAnswers = {
   mantleModels: [
     { id: 'openai.gpt-6-astra', status: 'available' },
-    { id: 'openai.gpt-6.2-sol', status: 'available' },
+    { id: 'openai.gpt-6.9-sol', status: 'available' },
     { id: 'openai.gpt-5.5', status: 'unavailable', status_reason: 'Not available under data retention mode.' },
     // On Mantle, and no model of the Codex CLI.
     { id: 'openai.gpt-oss-120b', status: 'available' },
@@ -272,10 +272,10 @@ test('Codex on amazon-bedrock lists the models the CLI knows for it and Mantle r
 
     assert.deepEqual(catalog.OPTIONS, [
       {
-        // The built-in catalog has no GPT-6.2 Sol: the CLI's name and description stand.
-        value: 'openai.gpt-6.2-sol',
-        label: 'GPT-6.2 Sol',
-        description: 'GPT-6.2 Sol, as the CLI describes it.',
+        // The built-in catalog has no GPT-6.9 Sol: the CLI's name and description stand.
+        value: 'openai.gpt-6.9-sol',
+        label: 'GPT-6.9 Sol',
+        description: 'GPT-6.9 Sol, as the CLI describes it.',
         effort: { default: 'medium', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
       },
       {
@@ -301,7 +301,7 @@ test('the Codex default is the first listed model when config.toml names one Bed
       readConfiguredModel: async () => 'gpt-5.6-sol',
     });
 
-    assert.equal((await models.getSupportedModels()).DEFAULT, 'openai.gpt-6.2-sol');
+    assert.equal((await models.getSupportedModels()).DEFAULT, 'openai.gpt-6.9-sol');
   });
 });
 
@@ -358,7 +358,7 @@ test('Codex keeps every model the CLI lists when Bedrock cannot be asked, and ca
 
       assert.deepEqual(
         catalog.OPTIONS.map((option) => option.value),
-        ['openai.gpt-6.2-sol', 'openai.gpt-6-astra', 'openai.gpt-6-luna', 'openai.gpt-5.5'],
+        ['openai.gpt-6.9-sol', 'openai.gpt-6-astra', 'openai.gpt-6-luna', 'openai.gpt-5.5'],
       );
       assert.equal(catalog.BEDROCK?.refreshedAt, null);
       assert.match(catalog.BEDROCK?.error ?? '', /AWS credentials for profile "example-profile" could not be resolved: The SSO session/);
