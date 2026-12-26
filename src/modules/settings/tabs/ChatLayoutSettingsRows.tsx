@@ -100,7 +100,7 @@ export default function ChatLayoutSettingsRows() {
         stacked
         label={lineHeightLabel}
         description={t('appearanceSettings.chatLineHeight.description', {
-          defaultValue: 'Space between lines of chat text, as a multiple of the text size. Smaller fits more lines; Telegram is about 1.3. Standard: {{value}}.',
+          defaultValue: 'Space between lines of chat text, as a multiple of the text size. Standard: {{value}}.',
           value: formatLineHeight(CHAT_LINE_HEIGHT_RANGE.stock),
         })}
       >
@@ -118,7 +118,7 @@ export default function ChatLayoutSettingsRows() {
         stacked
         label={paddingLabel}
         description={t('appearanceSettings.chatSidePadding.description', {
-          defaultValue: 'Space between the screen edge and the messages and the input on a phone. Less padding fits more text. Standard: {{value}} px.',
+          defaultValue: 'Space between the screen edge and the messages and the input on a phone. Standard: {{value}} px.',
           value: CHAT_SIDE_PADDING_RANGE.stock,
         })}
       >

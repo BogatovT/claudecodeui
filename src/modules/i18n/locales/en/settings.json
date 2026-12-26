@@ -294,13 +294,13 @@
     },
     "chatSidePadding": {
       "label": "Side padding on phones",
-      "description": "Space between the screen edge and the messages and the input on a phone. Less padding fits more text. Standard: {{value}} px."
+      "description": "Space between the screen edge and the messages and the input on a phone. Standard: {{value}} px."
     },
     "chatLayoutReset": "Reset",
     "chatLayoutStock": "Standard value",
     "chatLineHeight": {
       "label": "Line spacing",
-      "description": "Space between lines of chat text, as a multiple of the text size. Smaller fits more lines; Telegram is about 1.3. Standard: {{value}}."
+      "description": "Space between lines of chat text, as a multiple of the text size. Standard: {{value}}."
     }
   },
   "mcpForm": {
