@@ -131,7 +131,8 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   // only their end settles the cards), but it is not part of the current run:
   // with this run's id and seq it would move the clients' cursors back to a
   // run that can no longer be replayed. Its text fragments are dropped, as
-  // they would be mixed into the new run's reply; the full message follows.
+  // they would be mixed into the new run's reply; the full message follows,
+  // and the missing run id tells the clients it ends nothing of the new one.
   const current = runs.get(run.appSessionId);
   if (current && current !== run) {
     return message.kind === 'stream_delta' || message.kind === 'stream_end'
@@ -184,9 +185,11 @@ export function onRunSettled(listener: (appSessionId: string) => void): () => vo
 }
 
 /**
- * Fired, synchronously, when a run is registered for a session. The
- * usage-limit-pause module subscribes: a new turn replaces the continuation it
- * had scheduled for the session.
+ * Fired, synchronously, when a registered run's turn is about to go to the
+ * provider (`markStarted`), not when the session is only reserved for it: an
+ * edit can still be refused in between. The usage-limit-pause module
+ * subscribes: a new turn replaces the continuation it had scheduled for the
+ * session.
  */
 const startedListeners = new Set<(appSessionId: string) => void>();
 
@@ -327,8 +330,14 @@ export const chatRunRegistry = {
     });
 
     runs.set(input.appSessionId, run);
-    notifyRunStarted(input.appSessionId);
     return run;
+  },
+
+  /** Announces that a run passed its checks and its turn goes to the provider now. */
+  markStarted(run: ChatRun): void {
+    if (runs.get(run.appSessionId) === run && run.status === 'running') {
+      notifyRunStarted(run.appSessionId);
+    }
   },
 
   getRun(appSessionId: string): ChatRun | undefined {

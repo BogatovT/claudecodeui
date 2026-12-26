@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
 import {
   closeConnection,
@@ -18,10 +18,6 @@ import {
   closeScheduledMessageDispatcher,
   initializeScheduledMessageDispatcher,
 } from '@/modules/scheduled-messages/index.js';
-import {
-  dispatchDueScheduledMessages,
-  dispatchQueuedMessages,
-} from '@/modules/scheduled-messages/services/scheduled-message-dispatcher.service.js';
 import { closeUsageLimitPause, initializeUsageLimitPause } from '@/modules/usage-limit-pause/index.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import { createNormalizedMessage } from '@/shared/utils.js';
@@ -30,6 +26,11 @@ import { createNormalizedMessage } from '@/shared/utils.js';
 
 const SESSION_ID = 'paused-session';
 const HOUR = 60 * 60 * 1000;
+/** Restarting the dispatcher makes it poll at once, for due and for queued messages. */
+const pollNow = (runtime: never) => {
+  closeScheduledMessageDispatcher();
+  initializeScheduledMessageDispatcher(runtime);
+};
 const tick = () => new Promise((resolve) => { setTimeout(resolve, 20); });
 
 function reportUsage(used: number, resetsAtMs: number): void {
@@ -90,6 +91,7 @@ async function withPausedServer(
     initializeScheduledMessageDispatcher(runtime);
     await runTest({ userId, runs, steered, aborted, runtime, finishTurn: () => finishTurn() });
   } finally {
+    mock.timers.reset();
     closeScheduledMessageDispatcher();
     closeUsageLimitPause();
     chatRunRegistry.clearAll();
@@ -124,11 +126,13 @@ test('a paused turn is continued after the reset, ahead of the message queued be
     assert.deepEqual(options.usageLimitPause, { attempt: 1 });
     assert.equal(options.permissionMode, 'acceptEdits');
     assert.deepEqual((options.toolsSettings as { disallowedTools: string[] }).disallowedTools, ['WebFetch']);
-    await dispatchQueuedMessages(runtime);
+    pollNow(runtime);
+    await tick();
     assert.deepEqual(runs.map((run) => run.command), ['long task'], 'the queued message waits for the paused work');
 
     // The reset passes.
-    void dispatchDueScheduledMessages(runtime, new Date(resetsAt + 2 * 60_000));
+    mock.timers.enable({ apis: ['Date'], now: resetsAt + 2 * 60_000 });
+    pollNow(runtime);
     await tick();
     assert.match(runs[1].command, /5-часовой лимит сбросился/);
     reportUsage(0.01, resetsAt + 5 * HOUR);

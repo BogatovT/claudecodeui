@@ -58,7 +58,11 @@ function harness(overrides: Partial<Dependencies> = {}) {
     running.delete(sessionId);
     service.handleRunSettled(sessionId);
   }
-  const say = (sessionId: string, content: string) => emit(sessionId, { kind: 'text', role: 'assistant', content });
+  const say = (sessionId: string, content: string, model?: string) => emit(sessionId, { kind: 'text', role: 'assistant', content, model });
+  /** Claude Code's own row for a request the limit refused. */
+  const refuse = (sessionId: string) => emit(sessionId, {
+    kind: 'text', role: 'assistant', content: "You've hit your 5-hour limit · resets 3pm (Europe/Berlin)", isUsageLimitError: true,
+  });
   const useTool = (sessionId: string) => emit(sessionId, { kind: 'tool_use' });
   const report = (used: number, extra: Partial<Report> = {}) => service.handleReport({
     fiveHourUsed: used, fiveHourResetsAt: RESET, weeklyUsed: 0.5, creditsCoverOverage: false, ...extra,
@@ -70,7 +74,7 @@ function harness(overrides: Partial<Dependencies> = {}) {
     }
     await new Promise((resolve) => { setImmediate(resolve); });
   };
-  return { service, timers, start, settle, say, useTool, report, advance, steered, stopped, scheduled, cancelled, compacted };
+  return { service, timers, start, settle, say, refuse, useTool, report, advance, steered, stopped, scheduled, cancelled, compacted };
 }
 
 test('a working turn is asked once at 95%, then continued after the reset', async () => {
@@ -147,7 +151,7 @@ test('a turn started past 98% is not interrupted, only continued once refused', 
   assert.deepEqual(h.stopped, []);
 
   h.report(1);
-  h.say('s1', "You've hit your 5-hour limit · resets 3pm (Europe/Berlin)");
+  h.refuse('s1');
   h.settle('s1');
   assert.equal(h.scheduled.length, 1);
   await h.advance(10_000);
@@ -287,4 +291,46 @@ test('the reply lines are recognised', () => {
   assert.equal(isFiveHourLimitRow("You've hit your 5-hour limit · resets 3:20pm (Europe/Berlin)"), true);
   assert.equal(isFiveHourLimitRow("You've hit your weekly limit · resets Monday"), false);
   assert.equal(isFiveHourLimitRow("The log said: You've hit your 5-hour limit"), false);
+});
+
+test('a reply that only words a limit like Claude Code does is not a refusal', () => {
+  const h = harness();
+  h.start('s1');
+  h.report(0.20);
+  h.say('s1', "You've hit your 5-hour limit. Try again later.", 'claude-opus-5');
+  h.settle('s1');
+  assert.deepEqual(h.scheduled, []);
+});
+
+test('a report about the next window does not move a pause already asked for', async () => {
+  const h = harness();
+  h.start('s1');
+  h.useTool('s1');
+  h.report(0.96, { fiveHourResetsAt: MINUTE });
+  assert.equal(h.steered.length, 1);
+  await h.advance(MINUTE + 1000);
+  h.report(0.01, { fiveHourResetsAt: 301 * MINUTE });
+  h.say('s1', 'A is done, B is left.');
+  h.settle('s1');
+  assert.equal(h.scheduled.length, 1);
+  assert.ok(h.scheduled[0].at <= 2 * MINUTE, 'unexpected delay until minute ' + h.scheduled[0].at / MINUTE);
+  await h.advance(10_000);
+  assert.deepEqual(h.compacted, [], 'the cache is still warm at the continuation');
+});
+
+test('a turn that works on into the next window is asked, and stopped, again there', async () => {
+  const h = harness();
+  h.start('s1');
+  h.useTool('s1');
+  h.report(0.99, { fiveHourResetsAt: MINUTE });
+  assert.equal(h.steered.length, 1);
+  assert.deepEqual(h.stopped, [], 'it started with that window all but used up');
+
+  await h.advance(2 * MINUTE);
+  h.report(0.95, { fiveHourResetsAt: 301 * MINUTE });
+  assert.equal(h.steered.length, 2);
+  h.report(0.98, { fiveHourResetsAt: 301 * MINUTE });
+  await h.advance(0);
+  assert.deepEqual(h.stopped, ['s1']);
+  assert.equal(h.scheduled[0].at, 302 * MINUTE);
 });

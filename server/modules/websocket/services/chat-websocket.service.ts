@@ -234,15 +234,29 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
   );
 }
 
-/** Whether every attachment the client listed can reach the provider. */
-function hasAllAttachments(clientOptions: AnyRecord): boolean {
-  const verifiedPaths = new Set(readVerifiedAttachments(clientOptions).map((descriptor) => descriptor.path));
-  return [clientOptions.images, clientOptions.files, clientOptions.attachments]
+/** Whether every attachment the client listed can reach the provider: it is in the upload store and can be read. */
+async function hasAllAttachments(clientOptions: AnyRecord): Promise<boolean> {
+  const verified = readVerifiedAttachments(clientOptions);
+  const verifiedPaths = new Set(verified.map((descriptor) => descriptor.path));
+  const allVerified = [clientOptions.images, clientOptions.files, clientOptions.attachments]
     .flatMap((list) => (Array.isArray(list) ? list as unknown[] : []))
     .every((entry) => {
       const [descriptor] = normalizeAttachmentDescriptors([entry]);
       return Boolean(descriptor) && verifiedPaths.has(descriptor.path);
     });
+  if (!allVerified) return false;
+
+  // The transcript can name a file that has been deleted from the store since.
+  const readable = await Promise.all(verified.map(async (descriptor) => {
+    const filePath = path.resolve(getGlobalImageAssetsDir(), descriptor.path);
+    try {
+      await fs.promises.access(filePath, fs.constants.R_OK);
+      return (await fs.promises.stat(filePath)).isFile();
+    } catch {
+      return false;
+    }
+  }));
+  return readable.every(Boolean);
 }
 
 /**
@@ -342,7 +356,8 @@ async function dispatchRun(
         ws,
         'RUN_IN_PROGRESS',
         `Session "${sessionId}" already has a run in progress.`,
-        sessionId
+        sessionId,
+        { clientRequestId: data.clientRequestId },
       );
     }
     return { started: false, error: 'A run is already in progress for this session.' };
@@ -413,6 +428,7 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
+    chatRunRegistry.markStarted(run);
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -604,6 +620,8 @@ async function handleChatEditSend(
   }
 
   const { sessionId, session, provider } = resolved;
+  // Every refusal names the send, so its echo can be told from the original.
+  const request = { clientRequestId: data.clientRequestId };
   const anchorId = typeof data.anchorId === 'string' ? data.anchorId.trim() : '';
   if (!anchorId) {
     sendProtocolError(ws, 'ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
@@ -612,14 +630,9 @@ async function handleChatEditSend(
 
   // Replacing drops the original from the conversation, so a replacement that
   // would arrive without one of its attachments is refused up front.
-  if (!hasAllAttachments((data.options ?? {}) as AnyRecord)) {
-    sendProtocolError(
-      ws,
-      'ATTACHMENT_UNAVAILABLE',
-      'An attachment of this message is no longer available, so the message was not replaced. Attach the file again.',
-      sessionId,
-      { clientRequestId: data.clientRequestId },
-    );
+  const attachmentError = 'An attachment of this message is no longer available, so the message was not replaced. Attach the file again.';
+  if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
+    sendProtocolError(ws, 'ATTACHMENT_UNAVAILABLE', attachmentError, sessionId, request);
     return;
   }
 
@@ -631,18 +644,19 @@ async function handleChatEditSend(
         ws,
         'EDIT_NOT_SUPPORTED',
         `Provider "${provider}" cannot replace an already-sent message.`,
-        sessionId
+        sessionId,
+        request,
       );
       return;
     }
     if (!anchor.found) {
-      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId);
+      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId, request);
       return;
     }
     resumeThroughId = anchor.resumeThroughId;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId);
+    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId, request);
     return;
   }
 
@@ -665,14 +679,25 @@ async function handleChatEditSend(
     // conversation starts over instead of resuming.
     rewinds
       ? {}
-      : { resumeAnchorId: resumeThroughId ?? undefined, resumeFromScratch: resumeThroughId === null },
+      : {
+        resumeAnchorId: resumeThroughId ?? undefined,
+        resumeFromScratch: resumeThroughId === null,
+        // Claude's transcript is only branched by the turn itself, so a file
+        // lost after the check below can still stop it with nothing replaced.
+        requireAttachments: true,
+      },
     async (run) => {
       // Retry replaces the last request only. Checked now that the session is
       // reserved: no other turn can slip in between this read and the cut.
       if (data.onlyIfLast === true && !(await sessionsService.isLastUserMessage(sessionId, anchorId))) {
         const message = 'The chat has newer messages, so this one was not replaced.';
-        sendProtocolError(ws, 'NOT_LAST_MESSAGE', message, sessionId, { clientRequestId: data.clientRequestId });
+        sendProtocolError(ws, 'NOT_LAST_MESSAGE', message, sessionId, request);
         throw new Error(message);
+      }
+      // Looking the message up took a while; from here on it is cut.
+      if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
+        sendProtocolError(ws, 'ATTACHMENT_UNAVAILABLE', attachmentError, sessionId, request);
+        throw new Error(attachmentError);
       }
 
       // Emitted through the run's writer so it is sequenced and replayed like

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
@@ -29,6 +29,11 @@ const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }>
  * never emits `stream_end` (Cursor) shows one merged bubble per turn.
  */
 const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
+
+/** Refusals given before anything is sent or replaced: the message a Retry repeats still stands. */
+const RETRY_REFUSED_CODES = new Set([
+  'NOT_LAST_MESSAGE', 'RUN_IN_PROGRESS', 'ATTACHMENT_UNAVAILABLE', 'EDIT_NOT_SUPPORTED', 'ANCHOR_LOOKUP_FAILED',
+]);
 
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
@@ -138,11 +143,13 @@ export function useChatRealtimeHandlers({
   // Refusals the reader is expected to act on are worded in their language.
   const { t } = useTranslation('chat');
   const describeProtocolErrorRef = useRef((_msg: ServerEvent): string => '');
-  describeProtocolErrorRef.current = (msg) => {
-    if (msg.code === 'NOT_LAST_MESSAGE') return t('input.sendFailed.notLast');
-    if (msg.code === 'ATTACHMENT_UNAVAILABLE') return t('input.sendFailed.attachment');
-    return String(msg.error || 'Request failed');
-  };
+  useLayoutEffect(() => {
+    describeProtocolErrorRef.current = (msg) => {
+      if (msg.code === 'NOT_LAST_MESSAGE') return t('input.sendFailed.notLast');
+      if (msg.code === 'ATTACHMENT_UNAVAILABLE') return t('input.sendFailed.attachment');
+      return String(msg.error || 'Request failed');
+    };
+  }, [t]);
 
   useEffect(() => {
     pendingPermissionRequestsRef.current = pendingPermissionRequests;
@@ -327,10 +334,17 @@ export function useChatRealtimeHandlers({
               return;
             }
           }
-          // Nothing was replaced, so the original stands where the echo of its
-          // Retry would repeat it.
-          if (sid && msg.code === 'NOT_LAST_MESSAGE' && typeof msg.clientRequestId === 'string') {
-            sessionStore.removeEcho(sid, msg.clientRequestId);
+          // Nothing was replaced or sent, so the original stands where the echo
+          // of its Retry would repeat it. Any other echo stays: it is the only
+          // place left with the text.
+          if (sid && RETRY_REFUSED_CODES.has(String(msg.code)) && typeof msg.clientRequestId === 'string') {
+            const isRetry = sessionStore.getMessages(sid)
+              .some((message) => message.isRetry && message.clientRequestId === msg.clientRequestId);
+            if (isRetry || msg.code === 'NOT_LAST_MESSAGE') {
+              sessionStore.removeEcho(sid, msg.clientRequestId);
+              // What it was refused over (a turn from another tab) belongs on screen.
+              void requestLatestMessages(sid, isActiveRef.current);
+            }
           }
           if (sid) {
             // Surface the failure in the conversation and stop the spinner —
@@ -408,9 +422,13 @@ export function useChatRealtimeHandlers({
       // --- Message boundary: the streamed row ends where a new row starts ---
       // A subagent's rows are the exception. They go inside the card of the
       // call that started it, and a background subagent keeps sending them
-      // while the main thread is mid-sentence, so they end nothing.
+      // while the main thread is mid-sentence, so they end nothing. Nor do the
+      // late rows of a run this one replaced: the server forwards them without
+      // a run id (see chat-run-registry), while the current run's all have one.
+      const isFromReplacedRun = typeof msg.runId !== 'string' && Boolean(sid && lastRunIdRef?.current.has(sid));
       if (
         sid
+        && !isFromReplacedRun
         && accumulatedStreamsRef.current.has(sid)
         && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
         && !msg.parentToolUseId

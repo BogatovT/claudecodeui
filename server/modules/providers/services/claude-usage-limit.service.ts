@@ -1,14 +1,4 @@
-/** The account's five-hour window, as the newest report described it. */
-export type ClaudeUsageReport = {
-  /** Share of the five-hour window used, 0 to 1; null when not reported. */
-  fiveHourUsed: number | null;
-  /** When the five-hour window resets (epoch ms); null when not reported. */
-  fiveHourResetsAt: number | null;
-  /** Share of the weekly window used, 0 to 1; null when not reported. */
-  weeklyUsed: number | null;
-  /** Requests past the window go on usage credits instead of being refused. */
-  creditsCoverOverage: boolean;
-};
+import type { ClaudeUsageReport } from '@/shared/types.js';
 
 /**
  * Whether the Claude account is past its plan's included usage, as the newest

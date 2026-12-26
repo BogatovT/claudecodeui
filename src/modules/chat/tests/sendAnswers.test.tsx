@@ -112,3 +112,15 @@ describe('the answer to a send', () => {
     assert.deepEqual(onSessionIdle.mock.calls, [[VIEWED]], 'its turn is over already');
   });
 });
+
+it('takes a Retry refused over a running turn off the screen, but keeps an edit the user typed', () => {
+  const { dispatch, rows, echo, requestLatestMessages } = renderChat();
+  echo({ id: 'local_1', content: 'retried', clientRequestId: 'retry', replacesAnchorId: 'a1', isRetry: true });
+  echo({ id: 'local_2', content: 'typed edit', clientRequestId: 'edit', replacesAnchorId: 'a1' });
+  dispatch(
+    event({ kind: 'protocol_error', code: 'RUN_IN_PROGRESS', error: 'busy', clientRequestId: 'retry' }),
+    event({ kind: 'protocol_error', code: 'RUN_IN_PROGRESS', error: 'busy', clientRequestId: 'edit' }),
+  );
+  assert.deepEqual(rows().filter((row) => row.startsWith('text:')), ['text:typed edit']);
+  assert.equal(requestLatestMessages.mock.calls.length, 1);
+});

@@ -98,6 +98,18 @@ export function listPendingPauses(sessionId: string): ScheduledMessageRow[] {
   return scheduledMessagesDb.listPendingForSession(sessionId).filter((row) => readPauseAttempt(row) !== null);
 }
 
+/**
+ * Calls off the session's automatic continuations; messages the user
+ * scheduled stay. Used when the user goes on themselves (usage-limit-pause)
+ * and when the session's context is cleared, which leaves nothing to continue
+ * (the providers module's sessions service).
+ */
+export function cancelPendingPauses(sessionId: string): void {
+  for (const row of listPendingPauses(sessionId)) {
+    scheduledMessagesService.cancel(row.user_id, row.id);
+  }
+}
+
 export const scheduledMessagesService = {
   /**
    * Records a message to send to a session later.

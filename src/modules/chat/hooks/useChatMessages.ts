@@ -409,6 +409,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       // On an echo not in the transcript yet: Retry repeats the edit it was.
       replacesAnchorId: msg.replacesAnchorId,
       clientRequestId: msg.clientRequestId,
+      isRetry: msg.isRetry,
       compact: msg.compact,
       contextCleared: msg.contextCleared,
       // Set by the provider only on an assistant reply, and only when it knows

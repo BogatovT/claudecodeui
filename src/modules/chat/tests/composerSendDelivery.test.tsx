@@ -320,3 +320,85 @@ test('Retry sends nothing when the image cannot be restored', async () => {
   await waitFor(() => assert.ok(addMessage.mock.calls.some(([message]) => message.type === 'error')));
   assert.equal(sendMessage.mock.calls.length, 0);
 });
+
+test('a Retry of the echo of a refused Retry still replaces the last message only', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  const original = { type: 'user', content: 'first', transcriptAnchorId: 'e-u1', timestamp: new Date(0) } as const;
+  await act(async () => { await view.result.current.retryMessage(original, true); });
+  const [first] = frames(sendMessage);
+  assert.equal(first.onlyIfLast, true);
+  confirmSendAck(first.clientRequestId);
+  // RUN_IN_PROGRESS leaves this local row in the transcript. A subsequent
+  // Retry must not turn it into an unconditional edit of e-u1.
+  const echo = addMessage.mock.calls[0][0];
+  await act(async () => { await view.result.current.retryMessage(echo, true); });
+  const second = frames(sendMessage)[1];
+  confirmSendAck(second.clientRequestId);
+  assert.ok(second.type === 'chat.send' || second.onlyIfLast, JSON.stringify({
+    type: second.type, anchorId: second.anchorId, guarded: second.onlyIfLast === true,
+  }));
+});
+
+test('Retry of an unconfirmed send with a file goes out under the same id, files included', async () => {
+  uploadFiles.mockResolvedValue(new Response(JSON.stringify({ attachments: [{ name: 'a.txt', path: '/stored/a.txt' }] })));
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  await act(async () => { view.result.current.setAttachedFiles([new File(['test'], 'a.txt')]); });
+  await send(view, 'process this file');
+  await act(async () => { view.result.current.setInput('next draft'); });
+  await waitFor(() => assert.ok(addMessage.mock.calls.some(([message]) => message.type === 'error')));
+  const echo = addMessage.mock.calls[0][0];
+  await act(async () => { await view.result.current.retryMessage(echo, true); });
+  const [first, second] = frames(sendMessage);
+  confirmSendAck(second.clientRequestId);
+  assert.deepEqual(second.options.attachments, first.options.attachments);
+  assert.equal(second.clientRequestId, first.clientRequestId);
+});
+
+test('a repeated Retry of an embedded image goes out under the same id', async () => {
+  for (const name of ['a.png', 'b.png']) {
+    uploadFiles.mockResolvedValueOnce(new Response(JSON.stringify({ attachments: [{ name, path: '/stored/' + name }] })));
+  }
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  const retry = () => act(async () => { await view.result.current.retryMessage(messageWithEmbeddedImage, true); });
+  await retry();
+  await waitFor(() => assert.ok(addMessage.mock.calls.some(([message]) => message.type === 'error')));
+  await retry();
+  const [first, second] = frames(sendMessage);
+  confirmSendAck(second.clientRequestId);
+  assert.equal(second.clientRequestId, first.clientRequestId);
+  assert.deepEqual(second.options.attachments, first.options.attachments);
+  assert.equal(uploadFiles.mock.calls.length, 1, 'the image is not uploaded again');
+});
+
+test('a restored draft that was changed no longer repeats the lost send, even with the same words again', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await send(view, 'continue');
+  await waitFor(() => assert.equal(view.result.current.input, 'continue'));
+  await act(async () => { view.result.current.setInput(''); });
+  await send(view, 'continue');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  const [first, second] = frames(sendMessage);
+  confirmSendAck(second.clientRequestId);
+  assert.notEqual(second.clientRequestId, first.clientRequestId);
+});
+
+test('the same words typed anew do not take over the id and files of an unconfirmed Retry', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  const earlier = {
+    type: 'user', content: 'check', timestamp: new Date(0), transcriptAnchorId: 'earlier',
+    files: [{ path: '/stored/old.txt', name: 'old.txt' }],
+  } as const;
+  await act(async () => { await view.result.current.retryMessage({ ...earlier, files: [...earlier.files] }, false); });
+  await waitFor(() => assert.ok(addMessage.mock.calls.some(([message]) => message.type === 'error')));
+  assert.equal(view.result.current.attachedFiles.length, 0);
+  await send(view, 'check');
+  const [first, second] = frames(sendMessage);
+  confirmSendAck(second.clientRequestId);
+  assert.deepEqual(second.options.attachments, []);
+  assert.notEqual(first.clientRequestId, second.clientRequestId);
+});

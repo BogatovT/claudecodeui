@@ -7,10 +7,11 @@ export {
   closeScheduledMessageDispatcher,
 } from './services/scheduled-message-dispatcher.service.js';
 
-// Used by the usage-limit-pause module, whose continuations are scheduled messages.
+// Used by the usage-limit-pause module, whose continuations are scheduled
+// messages; cancelPendingPauses also by the sessions service, on a context clear.
 export {
   USAGE_LIMIT_PAUSE_OPTION,
-  listPendingPauses,
+  cancelPendingPauses,
   readPauseAttempt,
   scheduledMessagesService,
 } from './services/scheduled-messages.service.js';

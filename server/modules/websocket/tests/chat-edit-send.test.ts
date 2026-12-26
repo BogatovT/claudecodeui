@@ -5,11 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, sessionsDb, userDb, scheduledMessagesDb } from '@/modules/database/index.js';
 import { sessionsService } from '@/modules/providers/index.js';
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { initializeUsageLimitPause, closeUsageLimitPause } from '@/modules/usage-limit-pause/index.js';
+import { scheduledMessagesService } from '@/modules/scheduled-messages/index.js';
+import { buildClaudeUserContent, getGlobalImageAssetsDir, splitInlineImages } from '@/shared/image-attachments.js';
 
 const SESSION_ID = 'edit-session';
 
@@ -407,5 +410,75 @@ test('a send repeated under the same id does not run the turn twice', async () =
     assert.equal(runs.length, 1);
     const acks = socket.frames.filter((frame) => frame.kind === 'chat_send_received');
     assert.deepEqual(acks.map((ack) => [ack.duplicate, ack.isProcessing]), [[undefined, undefined], [true, false]]);
+  });
+});
+
+test('an attachment deleted from the store stops a replacement before anything is cut', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const missing = path.join(getGlobalImageAssetsDir(), 'review-no-such-photo.png');
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u2', onlyIfLast: true,
+      content: 'Describe this', clientRequestId: 'review-photo', options: { attachments: [{ path: missing }] },
+    }));
+    await settle();
+    const images = runs[0]?.options.images;
+    const { inline, byPath } = await splitInlineImages(images);
+    const blocks = await buildClaudeUserContent('Describe this', inline);
+    const truncated = socket.frames.some((frame) => frame.kind === 'history_truncated');
+    assert.deepEqual({ truncated, runs: runs.length, images: blocks.length - 1 + byPath.length },
+      { truncated: false, runs: 0, images: 0 });
+  });
+});
+
+test('a refused Retry leaves work paused at the usage limit scheduled', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const userId = Number(userDb.createUser('review', 'hash').id);
+    const pause = scheduledMessagesService.schedule({
+      userId, sessionId: SESSION_ID, content: 'Continue', options: { usageLimitPause: { attempt: 1 } },
+      scheduledFor: new Date(Date.now() + 3600000).toISOString(),
+    });
+    initializeUsageLimitPause({} as never);
+    try {
+      socket.emit('message', JSON.stringify({
+        type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u1', onlyIfLast: true,
+        content: 'first', clientRequestId: 'review-pause',
+      }));
+      await settle();
+      assert.ok(socket.frames.some((frame) => frame.code === 'NOT_LAST_MESSAGE'));
+      assert.equal(runs.length, 0);
+      assert.deepEqual(scheduledMessagesDb.listPendingForSession(SESSION_ID).map((row) => row.id), [pause.id]);
+    } finally {
+      closeUsageLimitPause();
+    }
+  });
+});
+
+test('clearing the context calls off the automatic continuation, not the user\'s own message', async () => {
+  await withGateway('claude', async () => {
+    const userId = Number(userDb.createUser('review', 'hash').id);
+    const schedule = (options: Record<string, unknown>) => scheduledMessagesService.schedule({
+      userId, sessionId: SESSION_ID, content: 'Continue', options,
+      scheduledFor: new Date(Date.now() + 3600000).toISOString(),
+    });
+    schedule({ usageLimitPause: { attempt: 1 } });
+    const manual = schedule({});
+    assert.equal((await sessionsService.clearSessionContext(SESSION_ID)).cleared, true);
+    assert.equal(sessionsService.resolveProviderSessionId(SESSION_ID), null);
+    assert.deepEqual(scheduledMessagesDb.listPendingForSession(SESSION_ID).map((row) => row.id), [manual.id]);
+  });
+});
+
+test('a replacement refused over a running turn names its send, so the client can tell its echo', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    assert.ok(chatRunRegistry.startRun({
+      appSessionId: SESSION_ID, provider: 'claude', providerSessionId: SESSION_ID, userId: 1, connection: null,
+    }));
+    socket.emit('message', JSON.stringify({
+      type: 'chat.edit-send', sessionId: SESSION_ID, anchorId: 'e-u1', onlyIfLast: true, content: 'first', clientRequestId: 'busy',
+    }));
+    await settle();
+    const refusal = socket.frames.find((frame) => frame.code === 'RUN_IN_PROGRESS');
+    assert.equal(refusal?.clientRequestId, 'busy');
+    assert.equal(runs.length, 0);
   });
 });

@@ -189,3 +189,15 @@ describe('the reconnect cursor', () => {
     }
   });
 });
+
+it('a full reply arriving late from a replaced run does not split the current one', () => {
+  const { dispatch, rows } = renderChat();
+  dispatch(
+    event({ kind: 'stream_delta', content: 'New ', runId: 'new', seq: 1 }),
+    // chat-run-registry forwards late non-delta messages without a seq or runId.
+    event({ kind: 'text', role: 'assistant', content: 'Previous' }),
+    event({ kind: 'stream_delta', content: 'reply', runId: 'new', seq: 2 }),
+    event({ kind: 'stream_end', runId: 'new', seq: 3 }),
+  );
+  assert.ok(rows().includes('text:New reply'), JSON.stringify(rows()));
+});
