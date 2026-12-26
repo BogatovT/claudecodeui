@@ -512,8 +512,8 @@ export default function ChatComposer({
             />
         </PromptInputBody>
 
-        <PromptInputFooter className="flex-nowrap gap-y-1 lg:flex-wrap">
-          <PromptInputTools className="min-w-0">
+        <PromptInputFooter className="flex-nowrap gap-x-1 gap-y-1 px-2 sm:px-3 lg:flex-wrap">
+          <PromptInputTools className="-my-1 min-w-0 overflow-x-auto py-1 [&>*]:shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <PromptInputButton
               tooltip={{ content: t('input.attachFiles') }}
               onClick={openAttachmentPicker}
@@ -567,7 +567,7 @@ export default function ChatComposer({
 
           </PromptInputTools>
 
-          <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
             <ScheduleMessagePopover
               disabled={!input.trim()}
               onSchedule={onScheduleMessage}
