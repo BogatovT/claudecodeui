@@ -513,7 +513,8 @@ export default function ChatComposer({
         </PromptInputBody>
 
         <PromptInputFooter className="flex-nowrap gap-x-1 gap-y-1 px-2 sm:px-3 lg:flex-wrap">
-          <PromptInputTools className="-my-1 min-w-0 overflow-x-auto py-1 [&>*]:shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {/* The row scrolls, so it clips: the padding leaves room for the badge that sticks out of the last button. */}
+          <PromptInputTools className="-my-1 -mr-1 min-w-0 overflow-x-auto py-1 pr-1 [&>*]:shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <PromptInputButton
               tooltip={{ content: t('input.attachFiles') }}
               onClick={openAttachmentPicker}
