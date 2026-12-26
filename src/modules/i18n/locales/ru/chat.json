@@ -321,7 +321,9 @@
   "message": {
     "editAndResend": "Изменить и отправить снова",
     "forkFromHere": "Ответвить отсюда",
-    "answeredBy": "Ответил {{model}}"
+    "answeredBy": "Ответил {{model}}",
+    "retry": "Повторить запрос",
+    "forking": "Создаётся ответвление…"
   },
   "quote": {
     "reply": "Цитировать в ответе",

@@ -128,6 +128,12 @@ type SubmitOptions = {
    */
   skipCommandInterception?: boolean;
   /**
+   * Sends an already-sent message again (the Retry button) without touching
+   * the composer: its text and draft stay as they are. With `replaceAnchorId`
+   * the message and the turns after it are replaced, as an edit does.
+   */
+  resend?: { replaceAnchorId?: string | null };
+  /**
    * The send menu already answered the background-work question before
    * `submitMessage` runs, so the dialog that would ask it again never opens.
    */
@@ -1519,6 +1525,9 @@ export function useChatComposerState({
         }
       }
 
+      // A Retry names the message it replaces itself; a normal send replaces
+      // the message being edited, if any.
+      const replaceAnchorId = submitOptions?.resend ? (submitOptions.resend.replaceAnchorId ?? null) : editingAnchorId;
       // One message shape for every provider. The backend resolves the
       // provider, project path, and provider-native resume id from the
       // session row; `options` only carries composer-level preferences.
@@ -1531,10 +1540,10 @@ export function useChatComposerState({
         // Replacing an already-sent message is its own frame: it changes the
         // shape of the conversation, so it gets validated separately and can
         // report why it was refused.
-        type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
+        type: replaceAnchorId ? 'chat.edit-send' : 'chat.send',
         sessionId: targetSessionId,
         clientRequestId,
-        ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
+        ...(replaceAnchorId ? { anchorId: replaceAnchorId } : {}),
         content: messageContent,
         options: {
           ...sendOptions,
@@ -1571,7 +1580,7 @@ export function useChatComposerState({
         // Tags this echo as the replacement, so the truncation the server
         // broadcasts a moment later cuts the turns being replaced without
         // taking the message the user just sent with them.
-        ...(editingAnchorId ? { replacesAnchorId: editingAnchorId } : {}),
+        ...(replaceAnchorId ? { replacesAnchorId: replaceAnchorId } : {}),
       };
 
       addMessage(userMessage);
@@ -1589,13 +1598,19 @@ export function useChatComposerState({
       // its copy when the turn starts).
       promptSuggestionStore.set(targetSessionId, null);
       // Only this send's edit: an edit begun in another chat during the upload stays.
-      setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
+      if (!submitOptions?.resend) {
+        setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
+      }
 
       // Recorded under the (possibly just-allocated) session id, so the first
       // message of a new chat lands in the history of the session the user is
       // navigated to. Queued drafts were recorded when they were queued; the
       // consecutive-duplicate check keeps this second call a no-op.
       recordSentMessage(currentInput, targetSessionId);
+      // A Retry leaves the composer (and whatever is being typed there) alone.
+      if (submitOptions?.resend) {
+        return;
+      }
       // Attachments are not kept per chat, so only the ones just sent go.
       setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
       // A brand-new chat moves from its project scope to its allocated session id meanwhile.
@@ -2062,6 +2077,25 @@ export function useChatComposerState({
     [],
   );
 
+  /**
+   * Sends an already-sent message again, attachments included, without
+   * touching the composer. The last message of the chat is replaced with its
+   * turns (a fresh answer, no duplicate in the conversation: what a failed
+   * turn, a hit usage limit or a sign-in error needs); an earlier one is sent
+   * again at the end.
+   */
+  const retryMessage = useCallback((message: ChatMessage, replaceLast: boolean) => {
+    const content = String(message.content || '');
+    const uploadedAttachments = [...(message.images ?? []), ...(message.files ?? [])];
+    if (!content.trim() && uploadedAttachments.length === 0) return;
+    const replaceAnchorId = replaceLast && message.transcriptAnchorId ? message.transcriptAnchorId : null;
+    void handleSubmitRef.current?.(
+      createFakeSubmitEvent(),
+      { content, attachments: [], uploadedAttachments, options: buildSendOptions(content) } as QueuedDraft,
+      { skipCommandInterception: true, resend: { replaceAnchorId } },
+    );
+  }, [buildSendOptions]);
+
   /** Loads an already-sent message back into the composer to be replaced. */
   const beginEditMessage = useCallback((message: ChatMessage) => {
     if (!message.transcriptAnchorId) return;
@@ -2090,6 +2124,7 @@ export function useChatComposerState({
     submitDraftAction,
     editingAnchorId,
     beginEditMessage,
+    retryMessage,
     cancelEditMessage,
     textareaRef,
     inputHighlightRef,

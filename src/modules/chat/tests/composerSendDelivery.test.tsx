@@ -86,7 +86,7 @@ const send = async (view: ReturnType<typeof render>['view'], text: string) => {
 beforeEach(() => { localStorage.clear(); resetChatDrafts(); });
 
 test('with no open socket the text stays in the composer and an error says why', async () => {
-  const sendMessage = vi.fn(() => false);
+  const sendMessage = vi.fn((_frame: unknown) => false);
   const { view, addMessage } = render(sendMessage);
   await send(view, 'Пункт 1. Проверь сборку');
   await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
@@ -97,7 +97,7 @@ test('with no open socket the text stays in the composer and an error says why',
 });
 
 test('a send the server never confirms puts the text back and says so', async () => {
-  const sendMessage = vi.fn(() => true);
+  const sendMessage = vi.fn((_frame: unknown) => true);
   const { view, addMessage, onSessionIdle } = render(sendMessage);
   await send(view, 'hello');
   await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
@@ -109,7 +109,7 @@ test('a send the server never confirms puts the text back and says so', async ()
 });
 
 test('a confirmed send changes nothing more', async () => {
-  const sendMessage = vi.fn(() => true);
+  const sendMessage = vi.fn((_frame: unknown) => true);
   const { view, addMessage } = render(sendMessage);
   await send(view, 'hello');
   await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
@@ -119,4 +119,24 @@ test('a confirmed send changes nothing more', async () => {
   await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 120); }); });
   assert.equal(view.result.current.input, '');
   assert.equal(addMessage.mock.calls.some(([message]) => message.type === 'error'), false);
+});
+
+test('Retry replaces the last message in place and sends an earlier one again, leaving the composer alone', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await act(async () => { view.result.current.setInput('half-typed draft'); });
+
+  const last = { type: 'user', content: 'Проверь лимиты', timestamp: new Date(), transcriptAnchorId: 'anchor-last' } as never;
+  await act(async () => { view.result.current.retryMessage(last, true); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  const replaced = sendMessage.mock.calls[0][0] as { type: string; anchorId?: string; content: string };
+  assert.deepEqual([replaced.type, replaced.anchorId, replaced.content], ['chat.edit-send', 'anchor-last', 'Проверь лимиты']);
+
+  const earlier = { type: 'user', content: 'Старый запрос', timestamp: new Date(), transcriptAnchorId: 'anchor-old' } as never;
+  await act(async () => { view.result.current.retryMessage(earlier, false); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 2));
+  const again = sendMessage.mock.calls[1][0] as { type: string; anchorId?: string; content: string };
+  assert.deepEqual([again.type, again.anchorId, again.content], ['chat.send', undefined, 'Старый запрос']);
+
+  assert.equal(view.result.current.input, 'half-typed draft');
 });

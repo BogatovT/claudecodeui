@@ -79,6 +79,9 @@ type ChatMessagesPaneProps = {
   onEditMessage?: (message: ChatMessage) => void;
   /** Branches the conversation into a new session ending at a message. */
   onForkFromMessage?: (message: ChatMessage) => void;
+  onRetryMessage?: (message: ChatMessage) => void;
+  retryDisabled?: boolean;
+  forkingAnchorId?: string | null;
   /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
   /** Puts text selected in a reply into the composer as a quote. */
@@ -143,6 +146,9 @@ function ChatMessagesPane({
   createDiff,
   onEditMessage,
   onForkFromMessage,
+  onRetryMessage,
+  retryDisabled = false,
+  forkingAnchorId = null,
   onLoadFullTranscript,
   onQuoteInReply,
   onQuoteInNewSession,
@@ -363,6 +369,9 @@ function ChatMessagesPane({
                     provider={provider}
                     onEditMessage={onEditMessage}
                     onForkFromMessage={onForkFromMessage}
+                    onRetryMessage={onRetryMessage}
+                    retryDisabled={retryDisabled}
+                    forkingAnchorId={forkingAnchorId}
                     onOpenQuoteSource={onOpenQuoteSource}
                   />
                 </LazyMessageRow>

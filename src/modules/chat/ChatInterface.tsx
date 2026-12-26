@@ -21,6 +21,7 @@ import type {
 } from '@/shared/types';
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
 import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
+import { useForkFromMessage } from '@/modules/chat/hooks/useForkFromMessage';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
@@ -322,6 +323,7 @@ function ChatInterface({
     showCostModal,
     editingAnchorId,
     beginEditMessage,
+    retryMessage,
     cancelEditMessage,
   } = useChatComposerState({
     selectedProject,
@@ -519,32 +521,35 @@ function ChatInterface({
     };
   }, [resetStreamingState]);
 
-  /**
-   * Branches the conversation into a new session that ends at this message,
-   * then opens it. The session being viewed is left exactly as it was.
-   */
-  const handleForkFromMessage = useCallback(async (message: ChatMessage) => {
-    const anchorId = message.transcriptAnchorId;
-    const sourceSessionId = selectedSession?.id;
-    if (!anchorId || !sourceSessionId) return;
+  const handleForked = useCallback((sessionId: string) => {
+    onNavigateToSession?.(sessionId);
+  }, [onNavigateToSession]);
+  const handleForkFailed = useCallback((message: string) => {
+    addMessage({ type: 'error', content: t('misc.forkFailed', { message }), timestamp: Date.now() });
+  }, [addMessage, t]);
+  const { forkingAnchorId, forkFromMessage: handleForkFromMessage } = useForkFromMessage(
+    selectedSession?.id,
+    handleForked,
+    handleForkFailed,
+  );
 
-    try {
-      const response = await api.forkSession(sourceSessionId, { upToAnchorId: anchorId });
-      const payload = await response.json().catch(() => null);
-      const forkedSessionId = payload?.data?.sessionId;
-      if (!response.ok || typeof forkedSessionId !== 'string') {
-        throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.status}`);
+  /**
+   * Retry on one of the reader's messages: the last one is answered afresh in
+   * place (a failed turn, a usage limit, a sign-in error), an earlier one is
+   * sent again at the end. The composer is left as it is.
+   */
+  const handleRetryMessage = useCallback((message: ChatMessage) => {
+    let lastUserMessage: ChatMessage | undefined;
+    for (let index = chatMessages.length - 1; index >= 0; index -= 1) {
+      if (chatMessages[index].type === 'user') {
+        lastUserMessage = chatMessages[index];
+        break;
       }
-      onNavigateToSession?.(forkedSessionId);
-    } catch (error) {
-      // A provider can refuse a fork, as Codex does for a turn it never
-      // finished. Nothing else changes on screen then, so the reason is said
-      // in the transcript instead of only in the console.
-      console.error('Error forking session:', error);
-      const message = error instanceof Error ? error.message : String(error);
-      addMessage({ type: 'error', content: t('misc.forkFailed', { message }), timestamp: Date.now() });
     }
-  }, [addMessage, onNavigateToSession, selectedSession?.id, t]);
+    const isLast = lastUserMessage === message
+      || Boolean(message.transcriptAnchorId && lastUserMessage?.transcriptAnchorId === message.transcriptAnchorId);
+    retryMessage(message, isLast);
+  }, [chatMessages, retryMessage]);
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
@@ -680,6 +685,9 @@ function ChatInterface({
               // a live stream writing into it is not recoverable.
               onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
               onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
+              onRetryMessage={handleRetryMessage}
+              retryDisabled={isProcessing}
+              forkingAnchorId={forkingAnchorId}
               onLoadFullTranscript={loadFullTranscript}
               onQuoteInReply={handleQuoteInReply}
               onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
