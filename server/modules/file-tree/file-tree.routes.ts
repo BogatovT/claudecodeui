@@ -7,6 +7,7 @@ import type {
   FileTreeUploadedFile,
 } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
+import { decodeUploadFileName } from '@/shared/upload-file-name.js';
 
 type FileTreeUploadLimits = {
   maximumFileSizeMegabytes: number;
@@ -74,7 +75,8 @@ function readRequestedFileCount(value: unknown, fallbackCount: number): number {
 function normalizeUploadedFiles(request: UploadedRequest): FileTreeUploadedFile[] {
   return Array.isArray(request.files)
     ? request.files.map((file) => ({
-        originalName: file.originalname,
+        // busboy reads the browser's UTF-8 name as latin1.
+        originalName: decodeUploadFileName(file.originalname),
         temporaryPath: file.path,
         size: file.size,
         mimeType: file.mimetype,
