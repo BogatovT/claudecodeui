@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
 import ChatLayoutSettingsRows from '@/modules/settings/tabs/ChatLayoutSettingsRows';
-import { applyChatLayout, readChatFontSize, readChatSidePadding, writeChatFontSize, writeChatSidePadding } from '@/shared/chatLayout';
+import { applyChatLayout, readChatFontSize, readChatLineHeight, readChatSidePadding, writeChatFontSize, writeChatLineHeight, writeChatSidePadding } from '@/shared/chatLayout';
 import { writeUserPreference } from '@/shared/userSettings';
 
 /**
@@ -20,6 +20,7 @@ const root = () => document.documentElement;
 beforeEach(() => {
   writeChatFontSize(null);
   writeChatSidePadding(null);
+  writeChatLineHeight(null);
   applyChatLayout();
 });
 
@@ -61,6 +62,26 @@ test('the sliders show pixels in Russian, store a change and reset to the stock 
   assert.equal(readChatSidePadding(), 4);
   assert.ok(screen.getByText('4 px'));
 
-  fireEvent.click(screen.getAllByRole('button', { name: 'Сбросить' })[1]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Сбросить' })[2]);
   assert.equal(readChatSidePadding(), null);
+});
+
+test('line spacing reaches the page, is kept in range, and its slider reads in the reader\'s language', async () => {
+  writeChatLineHeight(1.3);
+  applyChatLayout();
+  assert.equal(root().style.getPropertyValue('--chat-line-height'), '1.3');
+  writeChatLineHeight(3);
+  assert.equal(readChatLineHeight(), 1.8);
+
+  writeChatLineHeight(null);
+  applyChatLayout();
+  assert.equal(root().style.getPropertyValue('--chat-line-height'), '');
+
+  await i18n.changeLanguage('ru');
+  render(<ChatLayoutSettingsRows />);
+  const slider = screen.getByLabelText('Межстрочный интервал') as HTMLInputElement;
+  assert.equal(slider.value, '1.71');
+  fireEvent.change(slider, { target: { value: '1.35' } });
+  assert.equal(readChatLineHeight(), 1.35);
+  assert.ok(screen.getByText('1,35'));
 });

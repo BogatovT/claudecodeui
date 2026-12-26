@@ -34,6 +34,8 @@ export type UserPreferences = {
   chatFontSize: string;
   /** Side padding of the transcript on phones (shared/chatLayout). */
   chatSidePadding: string;
+  /** Line spacing of chat text, a multiple of its size (shared/chatLayout). */
+  chatLineHeight: string;
 };
 
 export type UserPreferenceKey = keyof UserPreferences;
@@ -77,6 +79,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   chatFontFamily: '',
   chatFontSize: '',
   chatSidePadding: '',
+  chatLineHeight: '',
 };
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];

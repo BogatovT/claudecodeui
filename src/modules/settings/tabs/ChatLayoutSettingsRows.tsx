@@ -4,10 +4,13 @@ import { useTranslation } from 'react-i18next';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import {
   CHAT_FONT_SIZE_RANGE,
+  CHAT_LINE_HEIGHT_RANGE,
   CHAT_SIDE_PADDING_RANGE,
   readChatFontSize,
+  readChatLineHeight,
   readChatSidePadding,
   writeChatFontSize,
+  writeChatLineHeight,
   writeChatSidePadding,
 } from '@/shared/chatLayout';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
@@ -15,29 +18,34 @@ import { subscribeToUserPreferences } from '@/shared/userSettings';
 type PixelSliderProps = {
   label: string;
   value: number | null;
-  range: { min: number; max: number; stock: number };
+  range: { min: number; max: number; stock: number; step?: number };
+  /** How the value reads beside the slider; whole pixels by default. */
+  format?: (value: number) => string;
   onChange: (value: number | null) => void;
   resetLabel: string;
   stockLabel: string;
 };
 
-/** A slider in whole pixels with the value beside it; Reset returns to the stock layout. */
-function PixelSlider({ label, value, range, onChange, resetLabel, stockLabel }: PixelSliderProps) {
+const formatPixels = (value: number) => `${value} px`;
+
+/** A slider with its value beside it (whole pixels unless told otherwise); Reset returns to the stock layout. */
+function PixelSlider({ label, value, range, format = formatPixels, onChange, resetLabel, stockLabel }: PixelSliderProps) {
   const shown = value ?? range.stock;
+  const text = format(shown);
   return (
     <div className="flex w-full items-center gap-3 sm:w-72">
       <input
         type="range"
         min={range.min}
         max={range.max}
-        step={1}
+        step={range.step ?? 1}
         value={shown}
         onChange={(event) => onChange(Number(event.target.value))}
         aria-label={label}
-        aria-valuetext={`${shown} px`}
+        aria-valuetext={text}
         className="h-2 min-w-0 flex-1 cursor-pointer touch-manipulation accent-primary"
       />
-      <span className="w-12 shrink-0 text-right text-sm tabular-nums text-foreground">{shown} px</span>
+      <span className="w-12 shrink-0 text-right text-sm tabular-nums text-foreground">{text}</span>
       <button
         type="button"
         onClick={() => onChange(null)}
@@ -52,14 +60,18 @@ function PixelSlider({ label, value, range, onChange, resetLabel, stockLabel }: 
 }
 
 /**
- * Rendered by AppearanceSettingsTab next to the message font: the size of
- * chat text and the side padding of the transcript on phones, in pixels. The
+ * Rendered by AppearanceSettingsTab next to the message font: the size and
+ * line spacing of chat text and the side padding of the transcript on phones. The
  * stock layout stays as it is until a value is chosen (shared/chatLayout).
  */
 export default function ChatLayoutSettingsRows() {
-  const { t } = useTranslation('settings');
+  const { t, i18n } = useTranslation('settings');
   const fontSize = useSyncExternalStore(subscribeToUserPreferences, readChatFontSize);
   const sidePadding = useSyncExternalStore(subscribeToUserPreferences, readChatSidePadding);
+  const lineHeight = useSyncExternalStore(subscribeToUserPreferences, readChatLineHeight);
+  const lineHeightLabel = t('appearanceSettings.chatLineHeight.label', { defaultValue: 'Line spacing' });
+  // 1.4 reads "1,40" in Russian: the reader's own decimal separator.
+  const formatLineHeight = (value: number) => value.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const sizeLabel = t('appearanceSettings.chatFontSize.label', { defaultValue: 'Text size' });
   const paddingLabel = t('appearanceSettings.chatSidePadding.label', { defaultValue: 'Side padding on phones' });
   const resetLabel = t('appearanceSettings.chatLayoutReset', { defaultValue: 'Reset' });
@@ -80,6 +92,24 @@ export default function ChatLayoutSettingsRows() {
           value={fontSize}
           range={CHAT_FONT_SIZE_RANGE}
           onChange={writeChatFontSize}
+          resetLabel={resetLabel}
+          stockLabel={stockLabel}
+        />
+      </SettingsRow>
+      <SettingsRow
+        stacked
+        label={lineHeightLabel}
+        description={t('appearanceSettings.chatLineHeight.description', {
+          defaultValue: 'Space between lines of chat text, as a multiple of the text size. Smaller fits more lines; Telegram is about 1.3. Standard: {{value}}.',
+          value: formatLineHeight(CHAT_LINE_HEIGHT_RANGE.stock),
+        })}
+      >
+        <PixelSlider
+          label={lineHeightLabel}
+          value={lineHeight}
+          range={CHAT_LINE_HEIGHT_RANGE}
+          format={formatLineHeight}
+          onChange={writeChatLineHeight}
           resetLabel={resetLabel}
           stockLabel={stockLabel}
         />

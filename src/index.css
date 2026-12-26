@@ -788,6 +788,7 @@
      message, headings and lists included. */
   .chat-message .prose-sm {
     font-size: var(--chat-font-size, 0.875rem);
+    line-height: var(--chat-line-height, 1.7142857);
   }
 
   /* Side padding of messages on phones, from Settings (shared/chatLayout).
