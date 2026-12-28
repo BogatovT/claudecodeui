@@ -571,6 +571,12 @@ export type NormalizedMessage = {
    */
   isCutOff?: boolean;
   /**
+   * Set only on the client, on a streamed reply: how many replies its turn
+   * already had when it began. A cut-off reply is matched by its beginning
+   * alone, and an earlier reply of the turn may begin the same way.
+   */
+  repliesBefore?: number;
+  /**
    * The provider's own id for the transcript row behind this message, when the
    * provider has stable per-row identity (today: Claude). Sent back as the
    * anchor for "edit this message" and "fork from here".

@@ -133,11 +133,16 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   // run that can no longer be replayed. Its text fragments are dropped, as
   // they would be mixed into the new run's reply; the full message follows,
   // and the missing run id tells the clients it ends nothing of the new one.
+  // The end of its stream names this run but takes no seq: a tab still showing
+  // the replaced reply closes it there, one already on the new run ignores it.
   const current = runs.get(run.appSessionId);
   if (current && current !== run) {
-    return message.kind === 'stream_delta' || message.kind === 'stream_end'
-      ? null
-      : { ...message, sessionId: run.appSessionId };
+    if (message.kind === 'stream_delta') return null;
+    return {
+      ...message,
+      sessionId: run.appSessionId,
+      ...(message.kind === 'stream_end' ? { runId: run.runId } : {}),
+    };
   }
 
   run.lastSeq += 1;

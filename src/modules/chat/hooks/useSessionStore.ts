@@ -234,6 +234,21 @@ function findServerTurnRangeByOrdinal(
   return { start, end };
 }
 
+function isMainReply(message: NormalizedMessage): boolean {
+  return message.kind === 'text' && message.role === 'assistant' && !message.parentToolUseId;
+}
+
+/** How many replies the last turn of `messages` has so far. */
+function countRepliesInLastTurn(messages: NormalizedMessage[]): number {
+  let count = 0;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.kind === 'text' && message.role === 'user') break;
+    if (isMainReply(message)) count++;
+  }
+  return count;
+}
+
 function isAssistantTextEchoedInSameTurnOnServer(
   message: NormalizedMessage,
   serverMessages: NormalizedMessage[],
@@ -250,18 +265,22 @@ function isAssistantTextEchoedInSameTurnOnServer(
     return false;
   }
 
-  return serverMessages
-    .slice(turnRange.start + 1, turnRange.end)
-    .some((serverMessage) =>
-      serverMessage.kind === 'text'
-      && serverMessage.role === 'assistant'
-      // A subagent saying the same words is not this reply: its rows are not
-      // drawn in the main thread, so the reply would vanish from the screen.
-      && (serverMessage.parentToolUseId ?? null) === (message.parentToolUseId ?? null)
-      && (message.isCutOff
-        ? (serverMessage.content || '').trim().startsWith(assistantText)
-        : (serverMessage.content || '').trim() === assistantText),
-    );
+  const turn = serverMessages.slice(turnRange.start + 1, turnRange.end);
+  if (message.isCutOff) {
+    return turn
+      .filter(isMainReply)
+      .slice(message.repliesBefore ?? 0)
+      .some((serverMessage) => (serverMessage.content || '').trim().startsWith(assistantText));
+  }
+
+  return turn.some((serverMessage) =>
+    serverMessage.kind === 'text'
+    && serverMessage.role === 'assistant'
+    // A subagent saying the same words is not this reply: its rows are not
+    // drawn in the main thread, so the reply would vanish from the screen.
+    && (serverMessage.parentToolUseId ?? null) === (message.parentToolUseId ?? null)
+    && (serverMessage.content || '').trim() === assistantText,
+  );
 }
 
 /**
@@ -739,6 +758,9 @@ export function useSessionStore() {
           if (data.tokenUsage !== undefined) {
             slot.tokenUsage = data.tokenUsage;
           }
+          // The older page can bring the start of the turn a live row belongs
+          // to, and with it the saved copy the row was waiting for.
+          slot.realtimeMessages = pruneRealtimeSupersededByServer(slot.serverMessages, slot.realtimeMessages);
           recomputeMergedIfNeeded(slot);
           changed = true;
           break;
@@ -885,6 +907,7 @@ export function useSessionStore() {
       content: accumulatedText,
     };
     const idx = slot.realtimeMessages.findIndex(m => m.id === streamId);
+    msg.repliesBefore = idx >= 0 ? slot.realtimeMessages[idx].repliesBefore : countRepliesInLastTurn(slot.merged);
     if (idx >= 0) {
       slot.realtimeMessages = [...slot.realtimeMessages];
       slot.realtimeMessages[idx] = msg;

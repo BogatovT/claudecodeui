@@ -84,10 +84,10 @@ const renderChat = () => {
   const rows = () => view.result.current.sessionStore
     .getMessages(VIEWED)
     .map((message: NormalizedMessage) => `${message.kind}:${message.content ?? message.toolName ?? ''}`);
-  const loadHistory = async (messages: unknown[]) => {
+  const loadHistory = async (messages: unknown[], total = messages.length) => {
     sessionMessages.mockResolvedValue({
       ok: true,
-      json: async () => ({ success: true, data: { messages, total: messages.length, hasMore: false } }),
+      json: async () => ({ success: true, data: { messages, total, hasMore: total > messages.length } }),
     });
     await act(async () => { await view.result.current.sessionStore.refreshLatestFromServer(VIEWED); });
   };
@@ -95,7 +95,14 @@ const renderChat = () => {
     runId: view.result.current.lastRunIdRef.current.get(VIEWED),
     lastSeq: view.result.current.lastSeqRef.current.get(VIEWED),
   });
-  return { dispatch, rows, cursor, loadHistory };
+  const loadOlder = async (older: unknown[], total: number) => {
+    sessionMessages.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { messages: older, total, hasMore: false } }),
+    });
+    await act(async () => { await view.result.current.sessionStore.fetchMore(VIEWED); });
+  };
+  return { dispatch, rows, cursor, loadHistory, loadOlder };
 };
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -187,6 +194,55 @@ describe('the reconnect cursor', () => {
       }
       assert.deepEqual(rows(), ['text:go', 'text:cut off no more', 'text:again', 'tool_use:Bash']);
     }
+  });
+
+  it('keeps a cut-off reply when only an earlier reply of the turn begins the same way', async () => {
+    const saved = [
+      { id: 'u1', role: 'user', content: 'go', timestamp: '2026-08-21T10:32:00.000Z' },
+      { id: 'a1', role: 'assistant', content: 'Let me check the file.', timestamp: '2026-08-21T10:32:05.000Z' },
+      { id: 't0', kind: 'tool_use', toolName: 'Read', toolId: 't0', timestamp: '2026-08-21T10:32:06.000Z' },
+    ].map((row) => ({ sessionId: VIEWED, provider: 'claude', kind: 'text', ...row }));
+    vi.setSystemTime(new Date('2026-08-21T10:32:20.000Z'));
+    const { dispatch, rows, loadHistory } = renderChat();
+    await loadHistory(saved);
+    dispatch(event({ kind: 'stream_delta', content: 'Let', runId: 'run-1', seq: 9 }));
+    dispatch(event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1, timestamp: '2026-08-21T10:33:10.000Z' }));
+
+    assert.deepEqual(rows(), ['text:go', 'text:Let me check the file.', 'tool_use:Read', 'text:Let', 'tool_use:Bash']);
+  });
+
+  it('replaces a cut-off reply once an older page brings the start of its turn', async () => {
+    const saved = [
+      { id: 'u1', role: 'user', content: 'go', timestamp: '2026-08-21T10:32:00.000Z' },
+      { id: 'a1', role: 'assistant', content: 'cut off no more', timestamp: '2026-08-21T10:32:30.000Z' },
+      { id: 'u2', role: 'user', content: 'again', timestamp: '2026-08-21T10:33:00.000Z' },
+    ].map((row) => ({ sessionId: VIEWED, provider: 'claude', kind: 'text', ...row }));
+    vi.setSystemTime(new Date('2026-08-21T10:32:20.000Z'));
+    const { dispatch, rows, loadHistory, loadOlder } = renderChat();
+    dispatch(event({ kind: 'stream_delta', content: 'cut off', runId: 'run-1', seq: 1 }));
+    vi.setSystemTime(new Date('2026-08-21T10:33:10.000Z'));
+    dispatch(event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1, timestamp: '2026-08-21T10:33:10.000Z' }));
+    await loadHistory(saved.slice(1), 3);
+    await loadOlder(saved.slice(0, 1), 3);
+
+    assert.deepEqual(rows(), ['text:go', 'text:cut off no more', 'text:again', 'tool_use:Bash']);
+  });
+
+  it("closes a replaced run's reply on its own end, and only in a tab that still shows it", () => {
+    const { dispatch, rows } = renderChat();
+    dispatch(event({ kind: 'stream_delta', content: 'cut off', runId: 'run-1', seq: 1 }));
+    assert.deepEqual(rows(), ['stream_delta:cut off']);
+    // A replaced run's end names its run and has no seq.
+    dispatch(event({ kind: 'stream_end', runId: 'run-1' }));
+    assert.deepEqual(rows(), ['text:cut off']);
+
+    dispatch(
+      event({ kind: 'stream_delta', content: 'New ', runId: 'run-2', seq: 1 }),
+      event({ kind: 'stream_end', runId: 'run-1' }),
+      event({ kind: 'stream_delta', content: 'reply', runId: 'run-2', seq: 2 }),
+      event({ kind: 'stream_end', runId: 'run-2', seq: 3 }),
+    );
+    assert.equal(rows().at(-1), 'text:New reply');
   });
 });
 

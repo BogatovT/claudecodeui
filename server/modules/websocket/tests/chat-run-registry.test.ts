@@ -336,16 +336,19 @@ test('a run that a newer one replaced stays out of its numbering but still repor
     assert.ok(next);
     next.writer.send(event({ kind: 'stream_delta', content: 'New ' }));
     held.writer.send(event({ kind: 'stream_delta', content: 'old fragment' }));
+    held.writer.send(event({ kind: 'stream_end' }));
     held.writer.send(event({ kind: 'task_status', taskId: 'a', status: 'stopped' }));
     next.writer.send(event({ kind: 'stream_delta', content: 'reply' }));
 
     const late = connection.frames.slice(2);
     assert.deepEqual(late.map((frame) => [frame.kind, frame.runId, frame.seq]), [
       ['stream_delta', next.runId, 1],
+      // Names the run it ends, so only a tab still showing that run acts on it.
+      ['stream_end', held.runId, undefined],
       ['task_status', undefined, undefined],
       ['stream_delta', next.runId, 2],
     ]);
-    assert.equal(late[1]?.sessionId, 'app-run-late');
+    assert.equal(late[2]?.sessionId, 'app-run-late');
     assert.equal(chatRunRegistry.replayEvents('app-run-late', 0).length, 2);
   });
 });

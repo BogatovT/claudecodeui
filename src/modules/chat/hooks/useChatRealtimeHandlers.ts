@@ -184,6 +184,14 @@ export function useChatRealtimeHandlers({
       sessionStore.finalizeStreaming(streamSessionId);
     };
 
+    /** Ends the streamed row of a message whose own end never got here. */
+    const cutOffStreamedMessage = (streamSessionId: string) => {
+      clearTimeout(streamTimersRef.current.get(streamSessionId));
+      streamTimersRef.current.delete(streamSessionId);
+      sessionStore.finalizeStreaming(streamSessionId, { cutOffText: accumulatedStreamsRef.current.get(streamSessionId) });
+      accumulatedStreamsRef.current.delete(streamSessionId);
+    };
+
     const handleEvent = (msg: ServerEvent) => {
       if (!msg.kind) {
         return;
@@ -216,10 +224,7 @@ export function useChatRealtimeHandlers({
           lastSeqRef.current.set(sid, msg.seq);
           // Text left from a run whose end never got here is not the start of
           // this run's reply: it stays a row of its own, where it was.
-          clearTimeout(streamTimersRef.current.get(sid));
-          streamTimersRef.current.delete(sid);
-          sessionStore.finalizeStreaming(sid, { cutOffText: accumulatedStreamsRef.current.get(sid) });
-          accumulatedStreamsRef.current.delete(sid);
+          cutOffStreamedMessage(sid);
         } else {
           const known = lastSeqRef.current.get(sid) ?? 0;
           // The same run sent this one already: a second subscribe (a
@@ -413,7 +418,13 @@ export function useChatRealtimeHandlers({
       }
 
       if (msg.kind === 'stream_end') {
-        if (sid) {
+        // The end of a replaced run's stream carries its run id and no seq. Its
+        // last fragments were withheld, so what is here is only a beginning;
+        // a tab already on the new run has closed that row itself.
+        const endedRunId = typeof msg.runId === 'string' && typeof msg.seq !== 'number' ? msg.runId : null;
+        if (sid && endedRunId && lastRunIdRef) {
+          if (lastRunIdRef.current.get(sid) === endedRunId) cutOffStreamedMessage(sid);
+        } else if (sid) {
           closeStreamedMessage(sid);
         }
         return;
