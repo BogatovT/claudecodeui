@@ -373,9 +373,11 @@ test('images too large to travel inline are handed over by path', async () => {
     const large = await image('large.png', MAX_INLINE_IMAGE_BYTES + 1);
     const many = await Promise.all([1, 2, 3, 4, 5].map((n) => image(`many-${n}.png`, MAX_INLINE_IMAGE_BYTES)));
 
+    // Base64 of the largest inline image still fits the API's 10 MB.
+    assert.ok(Math.ceil(MAX_INLINE_IMAGE_BYTES / 3) * 4 < 10_000_000);
     assert.deepEqual(await splitInlineImages([small, large], directory), { inline: [small], byPath: [large] });
     const split = await splitInlineImages(many, directory);
-    assert.deepEqual([split.inline.length, split.byPath.length], [4, 1]);
+    assert.deepEqual([split.inline.length, split.byPath.length], [2, 3]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

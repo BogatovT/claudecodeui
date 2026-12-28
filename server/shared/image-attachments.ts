@@ -404,9 +404,17 @@ type ClaudeContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
-/** Largest image sent inline to Claude; base64 adds a third on top of it. */
-export const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
-/** Most image bytes one Claude message carries inline. */
+/**
+ * Largest image sent inline to Claude. The API takes 10 MB per image after
+ * base64, which adds a third; this stays just under that, so an image goes by
+ * path (which takes a permitted file read) only when it has to.
+ */
+export const MAX_INLINE_IMAGE_BYTES = 7 * 1024 * 1024;
+/**
+ * Most image bytes one Claude message carries inline. The images are sent
+ * again with every later request of the conversation, and the whole request
+ * is limited to 128 MB.
+ */
 export const MAX_INLINE_IMAGES_TOTAL_BYTES = 20 * 1024 * 1024;
 
 /**

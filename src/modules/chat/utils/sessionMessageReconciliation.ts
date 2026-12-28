@@ -34,6 +34,8 @@ function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | 
  * Same text and as many images and files. An image too large to travel inside
  * the message is sent by path and comes back from the transcript as a file, so
  * a saved file with the path of one of the sent images counts as that image.
+ * Files are compared by path where both sides know it: with that rule a photo
+ * could otherwise stand in for a different file sent with the same words.
  */
 function userTurnFingerprintsMatch(
   local: UserTurnFingerprint,
@@ -41,16 +43,21 @@ function userTurnFingerprintsMatch(
 ): boolean {
   const sentImages = local.imagePaths.filter(Boolean);
   let imagesSavedAsFiles = 0;
+  const savedFiles: string[] = [];
   for (const filePath of server.filePaths) {
     const index = local.filePaths.includes(filePath) ? -1 : sentImages.indexOf(filePath);
-    if (index < 0) continue;
+    if (index < 0) {
+      savedFiles.push(filePath);
+      continue;
+    }
     sentImages.splice(index, 1);
     imagesSavedAsFiles += 1;
   }
   return (
     local.text === server.text
     && local.imagePaths.length === server.imagePaths.length + imagesSavedAsFiles
-    && local.filePaths.length === server.filePaths.length - imagesSavedAsFiles
+    && local.filePaths.length === savedFiles.length
+    && (savedFiles.includes('') || local.filePaths.every((filePath) => !filePath || savedFiles.includes(filePath)))
   );
 }
 
