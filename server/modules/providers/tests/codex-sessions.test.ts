@@ -344,6 +344,8 @@ test('Codex history renders one file row per patched file, from the applied diff
       '@@',
       '-const b = 1;',
       '+const b = 2;',
+      '*** Add File: /repo/new.ts',
+      '+const c = 1;',
       '*** End Patch',
     ].join('\n');
 
@@ -363,6 +365,7 @@ test('Codex history renders one file row per patched file, from the applied diff
           success: true,
           changes: {
             '/repo/b.ts': { type: 'update', unified_diff: '@@\n-const b = 1;\n+const b = 22;\n' },
+            '/repo/new.ts': { type: 'add', content: 'const c = 1;\n' },
             '/repo/a.ts': { type: 'update', unified_diff: '@@\n-const a = 1;\n+const a = 22;\n' },
           },
         },
@@ -381,7 +384,7 @@ test('Codex history renders one file row per patched file, from the applied diff
       const history = await new CodexSessionsProvider().fetchHistory('app-patch-1');
       const edits = history.messages.filter((message) => message.kind === 'tool_use');
 
-      assert.equal(edits.length, 2, 'the patch must not be rendered twice');
+      assert.equal(edits.length, 3, 'the patch must not be rendered twice');
       const byPath = new Map(edits.map((edit) => {
         const input = JSON.parse(String(edit.toolInput)) as { file_path: string; new_string: string };
         return [input.file_path, { edit, input }];
@@ -392,6 +395,9 @@ test('Codex history renders one file row per patched file, from the applied diff
       // and it must land on the row for its own file.
       assert.equal(byPath.get('/repo/a.ts')?.input.new_string, 'const a = 22;');
       assert.equal(byPath.get('/repo/b.ts')?.input.new_string, 'const b = 22;');
+      // A new file's text goes where the Write card reads it, as in a live run.
+      assert.equal(byPath.get('/repo/new.ts')?.edit.toolName, 'Write');
+      assert.deepEqual(byPath.get('/repo/new.ts')?.input, { file_path: '/repo/new.ts', content: 'const c = 1;', created: true });
       for (const edit of edits) {
         assert.equal(edit.toolResult?.isError, false, 'a successful patch must resolve its row');
       }
@@ -537,6 +543,15 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
           type: 'response_item',
           payload: { type: 'custom_tool_call_output', call_id: 'agent-call-3', output: 'Exit code: 0\nOutput:\n/repo\n' },
         }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            name: 'apply_patch',
+            call_id: 'agent-call-4',
+            input: '*** Begin Patch\n*** Delete File: /repo/gone.ts\n*** Add File: /repo/new.ts\n+hi\n*** End Patch',
+          },
+        }),
       ].join('\n')}\n`,
       'utf8',
     );
@@ -557,7 +572,7 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
 
       // The agent's own shell call is translated exactly like the parent's,
       // and so is a plan it sets from a wrapped script.
-      assert.equal(task.subagentTools?.length, 4);
+      assert.equal(task.subagentTools?.length, 6);
       assert.equal(task.subagentTools?.[0].kind, 'tool');
       assert.equal(task.subagentTools?.[0].toolName, 'Bash');
       assert.equal(task.subagentTools?.[0].toolResult?.content, 'README.md\n');
@@ -570,6 +585,10 @@ test('Codex history attaches a spawned agent\'s own transcript to the Task row',
       assert.equal(task.subagentTools?.[2].toolResult?.content, '/repo\n');
       assert.equal(task.subagentTools?.[3].toolName, 'TodoWrite');
       assert.deepEqual(task.subagentTools?.[3].toolResult, { content: '', isError: false });
+      // Its patches say what happened to each file, too.
+      const [deleted, created] = (task.subagentTools ?? []).slice(4) as Array<{ toolName?: string; toolInput?: Record<string, unknown> }>;
+      assert.deepEqual([deleted.toolName, deleted.toolInput?.deleted], ['Edit', true]);
+      assert.deepEqual([created.toolName, created.toolInput], ['Write', { file_path: '/repo/new.ts', content: 'hi', created: true }]);
     });
   } finally {
     restoreHomeDir();
