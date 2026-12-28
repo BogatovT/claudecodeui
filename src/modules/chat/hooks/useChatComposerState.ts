@@ -131,7 +131,7 @@ type UnconfirmedSend = {
   attachments: File[];
   uploadedAttachments: unknown[];
   replaceAnchorId: string | null;
-  /** Its text went back into a chat that was not open; the rest follows when it is. */
+  /** Its text went back as the draft of a chat that was not open, and has not been opened since. */
   awaitsReturn: boolean;
   /** It waits in the composer as an unchanged draft, so sending that draft repeats it. */
   isDraft: boolean;
@@ -463,17 +463,23 @@ export function useChatComposerState({
     composerExtrasRef.current = { attachedFiles, editingAnchorId };
   }, [attachedFiles, editingAnchorId]);
   const unconfirmedSendsRef = useRef(new Map<string, UnconfirmedSend>());
-  // A lost send whose chat was not open left only its text there as a draft;
-  // on return the rest comes back too: the files, and the message it replaces.
+  // A lost send whose chat was not open left its text there as a draft; on
+  // return the message it was replacing is being edited again.
   useEffect(() => {
     for (const lost of unconfirmedSendsRef.current.values()) {
       if (!lost.awaitsReturn || lost.sessionId !== draftScope) continue;
       lost.awaitsReturn = false;
       if (readDraftText(draftScope) !== lost.content) continue;
       setEditingAnchorId(lost.replaceAnchorId);
-      setAttachedFiles((files) => (files.length > 0 ? files : lost.attachments));
     }
   }, [draftScope]);
+  // Until then the draft can be changed from elsewhere (another device), and
+  // is nobody's lost send any more, whatever it says later.
+  useEffect(() => subscribeToChatDrafts(() => {
+    for (const [id, lost] of unconfirmedSendsRef.current) {
+      if (lost.awaitsReturn && readDraftText(lost.sessionId) !== lost.content) unconfirmedSendsRef.current.delete(id);
+    }
+  }), []);
   // A restored draft that was changed is a new message, even if the same
   // words are typed again later: it no longer repeats the lost send.
   useEffect(() => {
@@ -1674,7 +1680,9 @@ export function useChatComposerState({
         const isFree = isOpen
           ? !inputValueRef.current.trim() && extras.attachedFiles.length === 0 && !extras.editingAnchorId
           : !readDraftText(sentSessionId).trim();
-        const restores = !submitOptions?.resend && isFree;
+        // The composer's files are not kept per chat, so a send with files goes
+        // back only while its chat is open; otherwise its row keeps it whole.
+        const restores = !submitOptions?.resend && isFree && (isOpen || currentAttachments.length === 0);
         unconfirmedSendsRef.current.set(clientRequestId, {
           clientRequestId,
           sessionId: sentSessionId,

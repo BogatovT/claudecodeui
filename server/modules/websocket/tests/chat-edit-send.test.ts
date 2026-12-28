@@ -577,3 +577,57 @@ test('a Retry stopped while it is being checked cuts nothing and starts nothing'
     assert.ok(socket.frames.some((frame) => frame.code === 'SEND_STOPPED' && frame.clientRequestId === 'stopped'));
   });
 });
+
+test('a client that repeated its send while it was being checked gets the run too, from its first event', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const connect = () => {
+      const other = createFakeSocket();
+      handleChatConnection(other as never, { user: { id: 1 } } as never, { runtime: { hasRuntime: () => true } } as never);
+      return other;
+    };
+    const [early, late] = [connect(), connect()];
+    // The first check runs before a run is reserved, the second one after.
+    const realResolve = sessionsService.resolveEditAnchor;
+    let releaseAnchor = () => {};
+    const anchorHeld = new Promise<void>((resolve) => { releaseAnchor = resolve; });
+    sessionsService.resolveEditAnchor = async (...args) => { await anchorHeld; return realResolve.apply(sessionsService, args); };
+    holdTheNextRun();
+    try {
+      await whileLastMessageCheckWaits(true, async (release) => {
+        socket.emit('message', retryFrame('shared'));
+        await settle();
+        early.emit('message', retryFrame('shared'));
+        releaseAnchor();
+        await settle();
+        late.emit('message', retryFrame('shared'));
+        release();
+        await settle();
+      });
+    } finally {
+      releaseAnchor();
+      sessionsService.resolveEditAnchor = realResolve;
+    }
+    assert.equal(runs.length, 1);
+    releaseHeldRun?.();
+    await settle();
+    for (const { frames } of [early, late]) {
+      assert.equal(frames.filter((frame) => frame.kind === 'history_truncated').length, 1);
+      assert.equal(frames.filter((frame) => frame.kind === 'complete').length, 1);
+    }
+  });
+});
+
+test('a burst of refused sends does not make a finished one run again', async () => {
+  await withGateway('claude', async ({ socket, runs }) => {
+    const send = (sessionId: string, clientRequestId: string) => socket.emit('message', JSON.stringify({
+      type: 'chat.send', sessionId, content: 'once', clientRequestId,
+    }));
+    send(SESSION_ID, 'finished-send');
+    await settle();
+    for (let index = 0; index < 600; index += 1) send('no-such-session', `burst-${index}`);
+    await settle();
+    send(SESSION_ID, 'finished-send');
+    await settle();
+    assert.equal(runs.length, 1);
+  });
+});

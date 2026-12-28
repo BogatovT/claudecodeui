@@ -259,25 +259,44 @@ async function hasAllAttachments(clientOptions: AnyRecord): Promise<boolean> {
   return readable.every(Boolean);
 }
 
+/** One send as the gateway knows it, from its first copy on. */
 type SendRequest = {
   sessionId: string;
   /** When the first copy arrived. */
   receivedAt: string;
-  /** Whether the provider was handed the turn; until then it can be refused. */
-  started: boolean;
+};
+
+/** A send that can still be refused: nothing has been handed to the provider. */
+type PendingSendRequest = SendRequest & {
   /** Every socket that sent a copy, so a refusal reaches the one still open. */
   sockets: Set<WebSocket>;
+  /** The run reserved for it, which those sockets watch. */
+  run: ReturnType<typeof chatRunRegistry.startRun>;
 };
 
 /**
  * Sends by user and `clientRequestId`, from the moment one arrives. A client
  * that got no confirmation repeats the send under the same id; when the first
- * one did arrive, the repeat must not run the turn a second time. One refused
- * before it started is forgotten, so the same id can be tried again.
- * Bounded, oldest first: a repeat follows its original within minutes.
+ * one did arrive, the repeat must not run the turn a second time.
+ *
+ * A pending send lives as long as its handler. One refused is forgotten, so
+ * the same id can be tried again; one that started is remembered here, oldest
+ * dropped first, as a repeat follows its original within minutes. Kept apart,
+ * a burst of refused sends cannot push out the ones that ran.
  */
-const sendRequests = new Map<string, SendRequest>();
-const MAX_SEND_REQUESTS = 500;
+const pendingRequests = new Map<string, PendingSendRequest>();
+const startedRequests = new Map<string, SendRequest>();
+const MAX_STARTED_REQUESTS = 500;
+
+function rememberStartedRequest(key: string | null): void {
+  const request = pendingRequests.get(key ?? '');
+  if (!key || !request) return;
+  startedRequests.set(key, { sessionId: request.sessionId, receivedAt: request.receivedAt });
+  pendingRequests.delete(key);
+  if (startedRequests.size > MAX_STARTED_REQUESTS) {
+    startedRequests.delete(startedRequests.keys().next().value as string);
+  }
+}
 
 function readRequestKey(userId: string | number | null, data: AnyRecord): string | null {
   return typeof data.clientRequestId === 'string' && data.clientRequestId
@@ -298,7 +317,7 @@ function refuseSend(
   message: string,
   sessionId: string,
 ): void {
-  const request = sendRequests.get(readRequestKey(userId, data) ?? '');
+  const request = pendingRequests.get(readRequestKey(userId, data) ?? '');
   for (const socket of request?.sockets ?? [ws]) {
     sendProtocolError(socket, code, message, sessionId, { clientRequestId: data.clientRequestId });
   }
@@ -380,6 +399,13 @@ async function dispatchRun(
     return { started: false, error: 'A run is already in progress for this session.' };
   }
 
+  // A client that reconnected and repeated the send watches the run too.
+  const request = pendingRequests.get(readRequestKey(userId, data) ?? '');
+  if (request) {
+    request.run = run;
+    request.sockets.forEach((socket) => run.writer.updateWebSocket(socket));
+  }
+
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
@@ -445,11 +471,7 @@ async function dispatchRun(
     if (run.status !== 'running') {
       return { started: true, error: 'The run was stopped before it started.' };
     }
-    const request = sendRequests.get(readRequestKey(userId, data) ?? '');
-    if (request) {
-      request.started = true;
-      request.sockets.clear();
-    }
+    rememberStartedRequest(readRequestKey(userId, data));
     chatRunRegistry.markStarted(run);
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
@@ -750,7 +772,7 @@ async function handleChatEditSend(
           await sessionsService.rewindSessionForEdit(sessionId, resumeThroughId);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          sendProtocolError(ws, 'EDIT_REWIND_FAILED', `Could not rewind the conversation: ${message}`, sessionId);
+          refuse('EDIT_REWIND_FAILED', `Could not rewind the conversation: ${message}`);
           // Ends the run before the provider is asked to continue a
           // conversation that was not rewound after all.
           throw error;
@@ -1121,7 +1143,8 @@ export function handleChatConnection(
       // start, and the composer had already let go of the text.
       const requestKey = messageType === 'chat.send' || messageType === 'chat.edit-send' ? readRequestKey(userId, data) : null;
       if (requestKey) {
-        const earlier = sendRequests.get(requestKey);
+        const pending = pendingRequests.get(requestKey);
+        const earlier = pending ?? startedRequests.get(requestKey);
         sendJson(ws, {
           kind: 'chat_send_received',
           clientRequestId: String(data.clientRequestId).slice(0, 100),
@@ -1132,25 +1155,28 @@ export function handleChatConnection(
           ...(earlier
             ? {
               duplicate: true,
-              isProcessing: !earlier.started || chatRunRegistry.getRun(earlier.sessionId)?.status === 'running',
+              isProcessing: Boolean(pending) || chatRunRegistry.getRun(earlier.sessionId)?.status === 'running',
               receivedAt: earlier.receivedAt,
             }
             : {}),
         });
+        if (pending) {
+          pending.sockets.add(ws);
+          if (pending.run && !pending.run.writer.isWatchedBy(ws)) {
+            pending.run.writer.updateWebSocket(ws);
+            chatRunRegistry.replayEvents(pending.sessionId, 0).forEach((event) => sendJson(ws, event));
+          }
+        }
         if (earlier) {
-          if (!earlier.started) earlier.sockets.add(ws);
           return;
         }
         ownRequestKey = requestKey;
-        sendRequests.set(requestKey, {
-          sessionId: typeof data.sessionId === 'string' ? data.sessionId : '',
+        pendingRequests.set(requestKey, {
+          sessionId: typeof data.sessionId === 'string' ? data.sessionId.trim() : '',
           receivedAt: new Date().toISOString(),
-          started: false,
           sockets: new Set([ws]),
+          run: null,
         });
-        if (sendRequests.size > MAX_SEND_REQUESTS) {
-          sendRequests.delete(sendRequests.keys().next().value as string);
-        }
       }
 
       switch (messageType) {
@@ -1188,8 +1214,8 @@ export function handleChatConnection(
       sendProtocolError(ws, 'INTERNAL_ERROR', message);
     } finally {
       // Refused, or it failed before it started: the same id may try again.
-      if (ownRequestKey && !sendRequests.get(ownRequestKey)?.started) {
-        sendRequests.delete(ownRequestKey);
+      if (ownRequestKey) {
+        pendingRequests.delete(ownRequestKey);
       }
     }
   });

@@ -8,7 +8,7 @@ import { beforeEach, test, vi } from 'vitest';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import { promptSuggestionStore } from '@/modules/chat/hooks/usePromptSuggestion';
 import { confirmSendAck } from '@/modules/chat/utils/sendAcks';
-import { readDraftText, resetChatDrafts } from '@/shared/chatDrafts';
+import { readDraftText, resetChatDrafts, writeDraftText } from '@/shared/chatDrafts';
 import type { PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
@@ -485,4 +485,43 @@ test('the lost first message of a chat does not land in the next new chat of the
   await wait(120);
 
   assert.deepEqual([view.result.current.input, readDraftText('allocated')], ['', 'first message']);
+});
+
+test('a send with a file lost while another chat is open keeps its row whole, and both composers alone', async () => {
+  uploadFiles.mockResolvedValue(new Response(JSON.stringify({ attachments: [{ name: 'a.txt', path: '/stored/a.txt' }] })));
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage, removeEcho } = render(sendMessage);
+  await act(async () => { view.result.current.setAttachedFiles([new File(['a'], 'a.txt')]); });
+  await send(view, 'look at A');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  await act(async () => { view.rerender({ session: { id: 'other' } }); });
+  const ofTheOther = new File(['b'], 'b.txt');
+  await act(async () => { view.result.current.setAttachedFiles([ofTheOther]); });
+  await wait(120);
+  assert.equal(removeEcho.mock.calls.length, 0);
+
+  // Back in its own chat the text is not beside the other chat's file.
+  await act(async () => { view.rerender({ session: SESSION }); });
+  assert.equal(view.result.current.input, '');
+  const echo = addMessage.mock.calls[0][0];
+  await act(async () => { await view.result.current.retryMessage(echo, true); });
+  const [first, second] = frames(sendMessage);
+  confirmSendAck(second.clientRequestId);
+  assert.deepEqual([second.clientRequestId, second.options.attachments], [first.clientRequestId, first.options.attachments]);
+});
+
+test('a late confirmation leaves a waiting draft that was changed elsewhere meanwhile', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await send(view, 'continue');
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  await act(async () => { view.rerender({ session: { id: 'other' } }); });
+  await wait(120);
+  assert.equal(readDraftText(SESSION.id), 'continue');
+
+  // The same account on another device clears it and types the same again.
+  await act(async () => { writeDraftText(SESSION.id, 'something else'); });
+  await act(async () => { writeDraftText(SESSION.id, 'continue'); });
+  await act(async () => { confirmSendAck(frames(sendMessage)[0].clientRequestId); });
+  assert.equal(readDraftText(SESSION.id), 'continue');
 });

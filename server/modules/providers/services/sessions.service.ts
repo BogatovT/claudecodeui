@@ -709,8 +709,8 @@ export const sessionsService = {
    * after it, and replacing that would take them out of the conversation.
    *
    * A message steered into the running turn has no anchor of its own and still
-   * counts: it would go with the turn. A finished background task reports as a
-   * user row, but the chat does not show it as the reader's message.
+   * counts: it would go with the turn. Claude stores the report of a finished
+   * background task as a user row, which the chat does not show as the reader's.
    */
   async isLastUserMessage(sessionId: string, anchorId: string): Promise<boolean> {
     const { messages } = await this.fetchHistory(sessionId);
@@ -718,7 +718,7 @@ export const sessionsService = {
       .filter((message) => (
         message.kind === 'text'
         && message.role === 'user'
-        && !message.content?.trimStart().startsWith('<task-notification>')
+        && !(message.provider === 'claude' && message.content?.trimStart().startsWith('<task-notification>'))
       ))
       .at(-1);
     return last?.transcriptAnchorId === anchorId;

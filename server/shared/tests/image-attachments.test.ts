@@ -261,12 +261,12 @@ test('buildClaudeUserContent skips unsupported types and unreadable files', asyn
     const outside = await mkdtemp(path.join(os.tmpdir(), 'image-outside-'));
     try {
       await writeFile(path.join(outside, 'secret.png'), 'x');
-      await symlink(path.join(outside, 'secret.png'), path.join(tempDir, 'link.png'));
+      const hasLink = await createSymlinkIfSupported(path.join(outside, 'secret.png'), path.join(tempDir, 'link.png'), 'file');
       for (const image of [
         { path: 'missing.png', mimeType: 'image/png' },
         { path: 'drawing.svg', mimeType: 'image/svg+xml' },
         { path: path.join(outside, 'secret.png'), mimeType: 'image/png' },
-        { path: 'link.png', mimeType: 'image/png' },
+        ...(hasLink ? [{ path: 'link.png', mimeType: 'image/png' }] : []),
       ]) {
         assert.deepEqual(await buildClaudeUserContent('prompt', [image], tempDir), [{ type: 'text', text: 'prompt' }]);
         await assert.rejects(buildClaudeUserContent('prompt', [image], tempDir, true), new RegExp(path.basename(image.path)));

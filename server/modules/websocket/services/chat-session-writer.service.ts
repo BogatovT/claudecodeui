@@ -140,6 +140,11 @@ export class ChatSessionWriter {
     this.connections.add(newConnection);
   }
 
+  /** Whether this socket already gets the run's events. */
+  isWatchedBy(connection: RealtimeClientConnection): boolean {
+    return this.connections.has(connection);
+  }
+
   setSessionId(sessionId: string): void {
     this.captureProviderSessionId(sessionId);
   }
