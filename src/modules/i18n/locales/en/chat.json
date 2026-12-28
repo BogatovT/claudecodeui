@@ -238,6 +238,8 @@
       "processing": "Files sent, the server is saving them…"
     },
     "sendFailed": {
+      "busy": "The chat is answering another message, so nothing was sent. Press Retry again when it finishes.",
+      "stopped": "The message was stopped before it was sent.",
       "offline": "No connection to the server: the message was not sent and stays in the input. Send it again once the connection is back.",
       "unconfirmed": "The server did not confirm the message, so it probably did not arrive (the connection may have dropped). The text is back in the input: send it again.",
       "unconfirmedRetry": "The server did not confirm the message, so it probably did not arrive (the connection may have dropped). To send it again, use Retry under the message.",
@@ -407,6 +409,7 @@
       "count": "{{count}} tasks",
       "prompt": {
         "title": "This session still has background work running",
+        "descriptionRetry": "Sending this message again starts a new turn, which stops that work; anything it has not reported yet is lost.",
         "description": "A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.",
         "cancel": "Cancel",
         "queue": "Queue",

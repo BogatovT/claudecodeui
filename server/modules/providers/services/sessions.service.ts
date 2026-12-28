@@ -707,11 +707,19 @@ export const sessionsService = {
    * Used by the gateway for Retry, which promises to replace only the last
    * request: a tab that has not caught up can name one that has newer turns
    * after it, and replacing that would take them out of the conversation.
+   *
+   * A message steered into the running turn has no anchor of its own and still
+   * counts: it would go with the turn. A finished background task reports as a
+   * user row, but the chat does not show it as the reader's message.
    */
   async isLastUserMessage(sessionId: string, anchorId: string): Promise<boolean> {
     const { messages } = await this.fetchHistory(sessionId);
     const last = messages
-      .filter((message) => message.kind === 'text' && message.role === 'user' && message.transcriptAnchorId)
+      .filter((message) => (
+        message.kind === 'text'
+        && message.role === 'user'
+        && !message.content?.trimStart().startsWith('<task-notification>')
+      ))
       .at(-1);
     return last?.transcriptAnchorId === anchorId;
   },

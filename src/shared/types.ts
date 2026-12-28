@@ -932,6 +932,8 @@ export type BackgroundSendChoice = 'send' | 'queue' | 'sideQuestion' | 'cancel';
 /** An open background-work send prompt, listing the session's own background tasks as display strings. */
 export type BackgroundSendPrompt = {
   work: string[];
+  /** A Retry can only be sent now or dropped: queued or asked on the side, it would no longer replace the message it repeats. */
+  sendOrCancel?: boolean;
 };
 
 /** Viewport-relative placement box (right/bottom offsets plus max height and width) computed for a composer popover so the model and permission menus stay inside the window. */

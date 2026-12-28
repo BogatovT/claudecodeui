@@ -395,6 +395,10 @@ export function useChatComposerState({
   // keyed by project alone, so every session in a project shared one draft.
   const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
+  // Counts the chats opened here: a new chat's scope is its project, which the
+  // next new chat of that project has too, so the scope alone cannot tell them apart.
+  const draftScopeVisitRef = useRef(0);
+  if (draftScopeRef.current !== draftScope) draftScopeVisitRef.current += 1;
   draftScopeRef.current = draftScope;
   // Edits made while a submit is in progress are counted per draft scope.
   const inputRevisionRef = useRef(new Map<string | null, number>());
@@ -956,11 +960,11 @@ export function useChatComposerState({
   const backgroundSendResolverRef = useRef<((choice: BackgroundSendChoice) => void) | null>(null);
 
   const askBeforeSendingOverBackgroundWork = useCallback(
-    (work: string[]) => new Promise<BackgroundSendChoice>((resolve) => {
+    (work: string[], sendOrCancel = false) => new Promise<BackgroundSendChoice>((resolve) => {
       // Only one prompt at a time: a stale one is answered "cancel".
       backgroundSendResolverRef.current?.('cancel');
       backgroundSendResolverRef.current = resolve;
-      setBackgroundSendPrompt({ work });
+      setBackgroundSendPrompt(sendOrCancel ? { work, sendOrCancel } : { work });
     }),
     [],
   );
@@ -1343,6 +1347,7 @@ export function useChatComposerState({
       // The chat this send belongs to: the upload and session allocation below can outlast a
       // chat switch, and the cleanup at the end must not empty whichever chat is open by then.
       const submittedScope = draftScopeRef.current;
+      const submittedVisit = draftScopeVisitRef.current;
       const submittedRevision = readInputRevision(submittedScope);
 
       // Check route binding before `/btw`, queue, steer, and normal send so
@@ -1376,6 +1381,12 @@ export function useChatComposerState({
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
         // its files again.
+        // A Retry is no queued message: nothing holds a record of it that would
+        // send it later, so the reader is told instead.
+        if (submitOptions?.resend) {
+          addMessage({ type: 'error', content: t('input.sendFailed.busy'), timestamp: new Date() });
+          return;
+        }
         if (queuedSubmission) {
           queuedDraftSessionRef.current = sessionKey;
           setQueuedDraft(queuedSubmission);
@@ -1574,7 +1585,7 @@ export function useChatComposerState({
       if (backgroundActivity?.background) {
         const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
           .map((task) => describeBackgroundTask(task, t));
-        const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
+        const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work, Boolean(submitOptions?.resend));
         if (choice === 'cancel') {
           return;
         }
@@ -1657,7 +1668,8 @@ export function useChatComposerState({
       // confirmation in time means it probably did not arrive.
       expectSendAck(clientRequestId, () => {
         onSessionIdle?.(sentSessionId);
-        const isOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === sentSessionId;
+        const isOpen = draftScopeRef.current === sentSessionId
+          || (draftScopeRef.current === submittedScope && draftScopeVisitRef.current === submittedVisit);
         const extras = composerExtrasRef.current;
         const isFree = isOpen
           ? !inputValueRef.current.trim() && extras.attachedFiles.length === 0 && !extras.editingAnchorId
@@ -1694,10 +1706,12 @@ export function useChatComposerState({
 
         // It did arrive, only late: take back what was put in the composer.
         const onConfirmed = () => {
-          unconfirmedSendsRef.current.delete(clientRequestId);
+          // Gone once the restored draft was changed: what is there now is the
+          // reader's own, even if it reads the same.
+          const isUntouched = unconfirmedSendsRef.current.delete(clientRequestId);
           if (!keepsEcho) addMessage(userMessage, sentSessionId);
           onSessionProcessing?.(sentSessionId, { statusText: null, canInterrupt: true });
-          if (!restores) return;
+          if (!restores || !isUntouched) return;
           if (draftScopeRef.current === sentSessionId && inputValueRef.current === currentInput) {
             setInput('');
             inputValueRef.current = '';

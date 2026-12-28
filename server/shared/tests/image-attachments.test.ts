@@ -256,10 +256,24 @@ test('buildClaudeUserContent skips unsupported types and unreadable files', asyn
     assert.deepEqual(content, [{ type: 'text', text: 'prompt' }]);
 
     // A message that replaces another must not lose its picture on the way.
-    await assert.rejects(
-      buildClaudeUserContent('prompt', [{ path: 'missing.png', mimeType: 'image/png' }], tempDir, true),
-      /missing\.png could not be read/,
-    );
+    // The ways it could: gone, of a type Claude does not take, outside the
+    // allowed folders, or a link that leads there.
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'image-outside-'));
+    try {
+      await writeFile(path.join(outside, 'secret.png'), 'x');
+      await symlink(path.join(outside, 'secret.png'), path.join(tempDir, 'link.png'));
+      for (const image of [
+        { path: 'missing.png', mimeType: 'image/png' },
+        { path: 'drawing.svg', mimeType: 'image/svg+xml' },
+        { path: path.join(outside, 'secret.png'), mimeType: 'image/png' },
+        { path: 'link.png', mimeType: 'image/png' },
+      ]) {
+        assert.deepEqual(await buildClaudeUserContent('prompt', [image], tempDir), [{ type: 'text', text: 'prompt' }]);
+        await assert.rejects(buildClaudeUserContent('prompt', [image], tempDir, true), new RegExp(path.basename(image.path)));
+      }
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -848,6 +848,21 @@ export function useSessionStore() {
   }, [getSlot, notify]);
 
   /**
+   * Dates an optimistic echo by when its send first reached the server. A
+   * repeated send is echoed afresh, and by its own time it would not be
+   * recognised as the message its first copy left in the transcript.
+   */
+  const dateEcho = useCallback((sessionId: string, clientRequestId: string, timestamp: string) => {
+    const slot = storeRef.current.get(sessionId);
+    if (!slot?.realtimeMessages.some((message) => message.clientRequestId === clientRequestId)) return;
+    slot.realtimeMessages = slot.realtimeMessages.map((message) => (
+      message.clientRequestId === clientRequestId ? { ...message, timestamp } : message
+    ));
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [notify]);
+
+  /**
    * Takes one optimistic echo off the screen: its send did not go through, and
    * the text is back in the composer (or still stands in the original message).
    */
@@ -979,6 +994,7 @@ export function useSessionStore() {
     fetchFromServer,
     fetchMore,
     appendRealtime,
+    dateEcho,
     removeEcho,
     truncateAt,
     refreshLatestFromServer,
@@ -989,7 +1005,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, removeEcho, truncateAt, refreshLatestFromServer,
+    fetchFromServer, fetchMore, appendRealtime, dateEcho, removeEcho, truncateAt, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming,
     getMessages, getSessionSlot,
   ]);

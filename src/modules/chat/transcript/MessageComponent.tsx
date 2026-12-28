@@ -191,6 +191,20 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
     );
   }
 
+  // On the reader's own turns, with text and without.
+  const retryButton = onRetryMessage && (
+    <button
+      type="button"
+      onClick={() => onRetryMessage(message)}
+      disabled={retryDisabled}
+      title={t('message.retry')}
+      aria-label={t('message.retry')}
+      className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40 [@media(hover:none)]:opacity-100"
+    >
+      <RotateCcwIcon className="h-3.5 w-3.5" />
+    </button>
+  );
+
   return (
     <div
       ref={messageRef}
@@ -233,18 +247,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                       <PencilIcon className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  {onRetryMessage && (
-                    <button
-                      type="button"
-                      onClick={() => onRetryMessage(message)}
-                      disabled={retryDisabled}
-                      title={t('message.retry')}
-                      aria-label={t('message.retry')}
-                      className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40 [@media(hover:none)]:opacity-100"
-                    >
-                      <RotateCcwIcon className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  {retryButton}
                   {onForkFromMessage && message.transcriptAnchorId && (
                     <button
                       type="button"
@@ -273,8 +276,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 </div>
               </div>
             ) : (
-              /* Attachment-only turn: no text bubble, but the timestamp still shows */
-              <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+              /* Attachment-only turn: no text bubble, but Retry and the timestamp still show */
+              <div className="group flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                {retryButton}
                 <span>{formattedTime}</span>
               </div>
             )}

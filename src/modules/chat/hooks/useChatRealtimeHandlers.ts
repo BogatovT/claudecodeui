@@ -33,6 +33,7 @@ const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_re
 /** Refusals given before anything is sent or replaced: the message a Retry repeats still stands. */
 const RETRY_REFUSED_CODES = new Set([
   'NOT_LAST_MESSAGE', 'RUN_IN_PROGRESS', 'ATTACHMENT_UNAVAILABLE', 'EDIT_NOT_SUPPORTED', 'ANCHOR_LOOKUP_FAILED',
+  'SEND_STOPPED',
 ]);
 
 type UseChatRealtimeHandlersArgs = {
@@ -147,6 +148,7 @@ export function useChatRealtimeHandlers({
     describeProtocolErrorRef.current = (msg) => {
       if (msg.code === 'NOT_LAST_MESSAGE') return t('input.sendFailed.notLast');
       if (msg.code === 'ATTACHMENT_UNAVAILABLE') return t('input.sendFailed.attachment');
+      if (msg.code === 'SEND_STOPPED') return t('input.sendFailed.stopped');
       return String(msg.error || 'Request failed');
     };
   }, [t]);
@@ -202,6 +204,9 @@ export function useChatRealtimeHandlers({
         // A repeated send whose first copy had arrived after all: nothing new
         // was started, so show how the first one stands.
         if (msg.duplicate === true && typeof msg.sessionId === 'string') {
+          if (typeof msg.clientRequestId === 'string' && typeof msg.receivedAt === 'string') {
+            sessionStore.dateEcho(msg.sessionId, msg.clientRequestId, msg.receivedAt);
+          }
           if (!msg.isProcessing) onSessionIdle?.(msg.sessionId);
           void requestLatestMessages(msg.sessionId, isActiveRef.current);
         }

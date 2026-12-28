@@ -9,7 +9,7 @@ import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState'
 import { promptSuggestionStore } from '@/modules/chat/hooks/usePromptSuggestion';
 import { confirmSendAck } from '@/modules/chat/utils/sendAcks';
 import { readDraftText, resetChatDrafts } from '@/shared/chatDrafts';
-import type { PermissionMode, Project, ProjectSession } from '@/shared/types';
+import type { PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
  * Sending with no connection used to clear the composer and change nothing
@@ -59,7 +59,11 @@ const render = (sendMessage: (frame: unknown) => boolean) => {
   const addMessage = vi.fn();
   const onSessionIdle = vi.fn();
   const removeEcho = vi.fn();
-  const view = renderHook(({ session }: { session: ProjectSession }) => useChatComposerState({
+  const view = renderHook(({ session, isLoading = false, activity }: {
+    session: ProjectSession;
+    isLoading?: boolean;
+    activity?: SessionActivityMap;
+  }) => useChatComposerState({
     routeSessionId: null,
     selectedProject: PROJECT,
     selectedSession: session,
@@ -70,7 +74,8 @@ const render = (sendMessage: (frame: unknown) => boolean) => {
     resolvePermissionModeForProvider: () => 'default' as PermissionMode,
     currentProviderModel: 'test-model',
     currentProviderEffort: 'medium',
-    isLoading: false,
+    isLoading,
+    processingSessions: activity,
     canAbortSession: false,
     tokenBudget: null,
     sendMessage,
@@ -80,7 +85,7 @@ const render = (sendMessage: (frame: unknown) => boolean) => {
     removeEcho,
     setIsUserScrolledUp: () => undefined,
     setPendingPermissionRequests: () => undefined,
-  }), { initialProps: { session: SESSION } });
+  }), { initialProps: { session: SESSION } as { session: ProjectSession; isLoading?: boolean; activity?: SessionActivityMap } });
   return { view, addMessage, onSessionIdle, removeEcho };
 };
 
@@ -401,4 +406,83 @@ test('the same words typed anew do not take over the id and files of an unconfir
   confirmSendAck(second.clientRequestId);
   assert.deepEqual(second.options.attachments, []);
   assert.notEqual(first.clientRequestId, second.clientRequestId);
+});
+
+test('words typed again over a restored draft are not taken out by its late confirmation', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await send(view, 'continue');
+  await waitFor(() => assert.equal(view.result.current.input, 'continue'));
+  await act(async () => { view.result.current.setInput(''); });
+  await act(async () => { view.result.current.setInput('continue'); });
+  await act(async () => { confirmSendAck(frames(sendMessage)[0].clientRequestId); });
+  assert.equal(view.result.current.input, 'continue');
+});
+
+test('a Retry whose attachments were ready only after another turn began says so and sends nothing', async () => {
+  let finishUpload: (response: Response) => void = () => undefined;
+  uploadFiles.mockReturnValue(new Promise((resolve) => { finishUpload = resolve; }));
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view, addMessage } = render(sendMessage);
+  await act(async () => { void view.result.current.retryMessage(messageWithEmbeddedImage, true); });
+  await act(async () => { view.rerender({ session: SESSION, isLoading: true }); });
+  await act(async () => { finishUpload(new Response(JSON.stringify({ attachments: [{ name: 'a.png', path: '/stored/a.png' }] }))); });
+  await waitFor(() => assert.deepEqual(addMessage.mock.calls.map(([message]) => message.type), ['error']));
+  assert.equal(sendMessage.mock.calls.length, 0);
+  assert.equal(view.result.current.queuedDraft, null);
+});
+
+test('a Retry over background work can only be sent or dropped', async () => {
+  const activity: SessionActivityMap = new Map([
+    [SESSION.id, { statusText: null, canInterrupt: false, startedAt: 1, background: true, tasks: [] }],
+  ]);
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  const { view } = render(sendMessage);
+  await act(async () => { view.rerender({ session: SESSION, activity }); });
+  const last = { type: 'user', content: 'again', timestamp: new Date(), transcriptAnchorId: 'last' } as const;
+  await act(async () => { void view.result.current.retryMessage(last, true); });
+  assert.equal(view.result.current.backgroundSendPrompt?.sendOrCancel, true);
+  await act(async () => { view.result.current.resolveBackgroundSendPrompt('send'); });
+  const [sent] = frames(sendMessage);
+  confirmSendAck(sent.clientRequestId);
+  assert.deepEqual([sent.type, sent.anchorId], ['chat.edit-send', 'last']);
+});
+
+test('the lost first message of a chat does not land in the next new chat of the project', async () => {
+  const sendMessage = vi.fn((_frame: unknown) => true);
+  let open: (id: string | null) => void = () => undefined;
+  const removeEcho = vi.fn();
+  const view = renderHook(() => {
+    const [id, setId] = useState<string | null>(null);
+    open = setId;
+    return useChatComposerState({
+      routeSessionId: id,
+      selectedProject: PROJECT,
+      selectedSession: id ? { id } : null,
+      currentSessionId: id,
+      provider: 'claude',
+      permissionMode: 'default',
+      cyclePermissionMode: () => undefined,
+      resolvePermissionModeForProvider: () => 'default' as PermissionMode,
+      currentProviderModel: 'test-model',
+      currentProviderEffort: 'medium',
+      isLoading: false,
+      canAbortSession: false,
+      tokenBudget: null,
+      sendMessage,
+      onSessionEstablished: setId,
+      scrollToBottom: () => undefined,
+      addMessage: () => undefined,
+      removeEcho,
+      setIsUserScrolledUp: () => undefined,
+      setPendingPermissionRequests: () => undefined,
+    });
+  });
+  await act(async () => { view.result.current.setInput('first message'); });
+  await act(async () => { view.result.current.handleKeyDown(enter); });
+  await waitFor(() => assert.equal(sendMessage.mock.calls.length, 1));
+  await act(async () => { open(null); });
+  await wait(120);
+
+  assert.deepEqual([view.result.current.input, readDraftText('allocated')], ['', 'first message']);
 });

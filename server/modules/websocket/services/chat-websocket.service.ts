@@ -259,14 +259,25 @@ async function hasAllAttachments(clientOptions: AnyRecord): Promise<boolean> {
   return readable.every(Boolean);
 }
 
+type SendRequest = {
+  sessionId: string;
+  /** When the first copy arrived. */
+  receivedAt: string;
+  /** Whether the provider was handed the turn; until then it can be refused. */
+  started: boolean;
+  /** Every socket that sent a copy, so a refusal reaches the one still open. */
+  sockets: Set<WebSocket>;
+};
+
 /**
- * Sends that have already started a run, by user and `clientRequestId`. A
- * client that got no confirmation repeats the send under the same id; when the
- * first one did arrive, the repeat must not run the turn a second time.
+ * Sends by user and `clientRequestId`, from the moment one arrives. A client
+ * that got no confirmation repeats the send under the same id; when the first
+ * one did arrive, the repeat must not run the turn a second time. One refused
+ * before it started is forgotten, so the same id can be tried again.
  * Bounded, oldest first: a repeat follows its original within minutes.
  */
-const startedRequests = new Map<string, string>();
-const MAX_STARTED_REQUESTS = 500;
+const sendRequests = new Map<string, SendRequest>();
+const MAX_SEND_REQUESTS = 500;
 
 function readRequestKey(userId: string | number | null, data: AnyRecord): string | null {
   return typeof data.clientRequestId === 'string' && data.clientRequestId
@@ -274,10 +285,22 @@ function readRequestKey(userId: string | number | null, data: AnyRecord): string
     : null;
 }
 
-function rememberStartedRequest(key: string, sessionId: string): void {
-  startedRequests.set(key, sessionId);
-  if (startedRequests.size > MAX_STARTED_REQUESTS) {
-    startedRequests.delete(startedRequests.keys().next().value as string);
+/**
+ * Refuses a send before anything was started or replaced. Names the send, so
+ * its echo can be told from the original, and tells every socket that sent a
+ * copy of it: the first one may be gone by now.
+ */
+function refuseSend(
+  ws: WebSocket,
+  userId: string | number | null,
+  data: AnyRecord,
+  code: string,
+  message: string,
+  sessionId: string,
+): void {
+  const request = sendRequests.get(readRequestKey(userId, data) ?? '');
+  for (const socket of request?.sockets ?? [ws]) {
+    sendProtocolError(socket, code, message, sessionId, { clientRequestId: data.clientRequestId });
   }
 }
 
@@ -352,20 +375,9 @@ async function dispatchRun(
 
   if (!run) {
     if (ws) {
-      sendProtocolError(
-        ws,
-        'RUN_IN_PROGRESS',
-        `Session "${sessionId}" already has a run in progress.`,
-        sessionId,
-        { clientRequestId: data.clientRequestId },
-      );
+      refuseSend(ws, userId, data, 'RUN_IN_PROGRESS', `Session "${sessionId}" already has a run in progress.`, sessionId);
     }
     return { started: false, error: 'A run is already in progress for this session.' };
-  }
-
-  const requestKey = readRequestKey(userId, data);
-  if (requestKey) {
-    rememberStartedRequest(requestKey, sessionId);
   }
 
   const clientOptions = (data.options ?? {}) as AnyRecord;
@@ -428,6 +440,16 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
+    // Stopped meanwhile: the run was already reported over, and the session
+    // may be another turn's by now.
+    if (run.status !== 'running') {
+      return { started: true, error: 'The run was stopped before it started.' };
+    }
+    const request = sendRequests.get(readRequestKey(userId, data) ?? '');
+    if (request) {
+      request.started = true;
+      request.sockets.clear();
+    }
     chatRunRegistry.markStarted(run);
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
@@ -620,8 +642,7 @@ async function handleChatEditSend(
   }
 
   const { sessionId, session, provider } = resolved;
-  // Every refusal names the send, so its echo can be told from the original.
-  const request = { clientRequestId: data.clientRequestId };
+  const refuse = (code: string, message: string) => refuseSend(ws, userId, data, code, message, sessionId);
   const anchorId = typeof data.anchorId === 'string' ? data.anchorId.trim() : '';
   if (!anchorId) {
     sendProtocolError(ws, 'ANCHOR_REQUIRED', 'chat.edit-send requires the anchorId of the message being replaced.', sessionId);
@@ -632,7 +653,7 @@ async function handleChatEditSend(
   // would arrive without one of its attachments is refused up front.
   const attachmentError = 'An attachment of this message is no longer available, so the message was not replaced. Attach the file again.';
   if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
-    sendProtocolError(ws, 'ATTACHMENT_UNAVAILABLE', attachmentError, sessionId, request);
+    refuse('ATTACHMENT_UNAVAILABLE', attachmentError);
     return;
   }
 
@@ -640,23 +661,17 @@ async function handleChatEditSend(
   try {
     const anchor = await sessionsService.resolveEditAnchor(sessionId, anchorId);
     if (!anchor) {
-      sendProtocolError(
-        ws,
-        'EDIT_NOT_SUPPORTED',
-        `Provider "${provider}" cannot replace an already-sent message.`,
-        sessionId,
-        request,
-      );
+      refuse('EDIT_NOT_SUPPORTED', `Provider "${provider}" cannot replace an already-sent message.`);
       return;
     }
     if (!anchor.found) {
-      sendProtocolError(ws, 'ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.', sessionId, request);
+      refuse('ANCHOR_NOT_FOUND', 'That message is no longer in the transcript.');
       return;
     }
     resumeThroughId = anchor.resumeThroughId;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    sendProtocolError(ws, 'ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`, sessionId, request);
+    refuse('ANCHOR_LOOKUP_FAILED', `Could not read the transcript: ${message}`);
     return;
   }
 
@@ -691,13 +706,20 @@ async function handleChatEditSend(
       // reserved: no other turn can slip in between this read and the cut.
       if (data.onlyIfLast === true && !(await sessionsService.isLastUserMessage(sessionId, anchorId))) {
         const message = 'The chat has newer messages, so this one was not replaced.';
-        sendProtocolError(ws, 'NOT_LAST_MESSAGE', message, sessionId, request);
+        refuse('NOT_LAST_MESSAGE', message);
         throw new Error(message);
       }
       // Looking the message up took a while; from here on it is cut.
       if (!(await hasAllAttachments((data.options ?? {}) as AnyRecord))) {
-        sendProtocolError(ws, 'ATTACHMENT_UNAVAILABLE', attachmentError, sessionId, request);
+        refuse('ATTACHMENT_UNAVAILABLE', attachmentError);
         throw new Error(attachmentError);
+      }
+      // Stopped while the checks ran: another turn can hold the session now,
+      // and its history is not this run's to cut.
+      if (run.status !== 'running') {
+        const message = 'The message was stopped before it replaced anything.';
+        refuse('SEND_STOPPED', message);
+        throw new Error(message);
       }
 
       // Emitted through the run's writer so it is sequenced and replayed like
@@ -1083,6 +1105,8 @@ export function handleChatConnection(
   const userId = readRequestUserId(request);
 
   ws.on('message', async (rawMessage) => {
+    /** Set when this frame is the first copy of its send, which it then answers for. */
+    let ownRequestKey: string | null = null;
     try {
       const parsed = parseIncomingJsonObject(rawMessage);
       if (!parsed) {
@@ -1095,21 +1119,37 @@ export function handleChatConnection(
       // Tells the sender its frame arrived, before any work. Without it a send
       // over a connection that had silently died looked the same as a slow
       // start, and the composer had already let go of the text.
-      if ((messageType === 'chat.send' || messageType === 'chat.edit-send') && typeof data.clientRequestId === 'string') {
-        const startedIn = startedRequests.get(readRequestKey(userId, data) ?? '');
+      const requestKey = messageType === 'chat.send' || messageType === 'chat.edit-send' ? readRequestKey(userId, data) : null;
+      if (requestKey) {
+        const earlier = sendRequests.get(requestKey);
         sendJson(ws, {
           kind: 'chat_send_received',
-          clientRequestId: data.clientRequestId.slice(0, 100),
+          clientRequestId: String(data.clientRequestId).slice(0, 100),
           sessionId: typeof data.sessionId === 'string' ? data.sessionId : null,
           timestamp: new Date().toISOString(),
           // The first copy of this send arrived after all: its run is the one
           // to show, and nothing is started for the repeat.
-          ...(startedIn !== undefined
-            ? { duplicate: true, isProcessing: chatRunRegistry.getRun(startedIn)?.status === 'running' }
+          ...(earlier
+            ? {
+              duplicate: true,
+              isProcessing: !earlier.started || chatRunRegistry.getRun(earlier.sessionId)?.status === 'running',
+              receivedAt: earlier.receivedAt,
+            }
             : {}),
         });
-        if (startedIn !== undefined) {
+        if (earlier) {
+          if (!earlier.started) earlier.sockets.add(ws);
           return;
+        }
+        ownRequestKey = requestKey;
+        sendRequests.set(requestKey, {
+          sessionId: typeof data.sessionId === 'string' ? data.sessionId : '',
+          receivedAt: new Date().toISOString(),
+          started: false,
+          sockets: new Set([ws]),
+        });
+        if (sendRequests.size > MAX_SEND_REQUESTS) {
+          sendRequests.delete(sendRequests.keys().next().value as string);
         }
       }
 
@@ -1146,6 +1186,11 @@ export function handleChatConnection(
       const message = error instanceof Error ? error.message : String(error);
       console.error('[ERROR] Chat WebSocket error:', message);
       sendProtocolError(ws, 'INTERNAL_ERROR', message);
+    } finally {
+      // Refused, or it failed before it started: the same id may try again.
+      if (ownRequestKey && !sendRequests.get(ownRequestKey)?.started) {
+        sendRequests.delete(ownRequestKey);
+      }
     }
   });
 

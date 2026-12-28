@@ -6,12 +6,20 @@ import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
+import type * as SharedApiModule from '@/shared/api';
 import type { NormalizedMessage, ProjectSession, ServerEvent } from '@/shared/types';
 
 /**
  * What the chat shows when the server refuses a send, or answers that it had
  * already taken it.
  */
+
+const sessionMessages = vi.fn();
+vi.mock('@/shared/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof SharedApiModule>();
+  const providers = { ...actual.api.providers, sessionMessages: (...args: unknown[]) => sessionMessages(...args) };
+  return { ...actual, api: { ...actual.api, providers } };
+});
 
 const VIEWED = 'viewed-session';
 
@@ -77,7 +85,14 @@ const renderChat = () => {
   const echo = (fields: Partial<NormalizedMessage>) => act(() => {
     view.result.current.sessionStore.appendRealtime(VIEWED, event({ kind: 'text', role: 'user', ...fields }) as never);
   });
-  return { dispatch, rows, echo, requestLatestMessages, onSessionIdle };
+  const loadHistory = async (messages: unknown[]) => {
+    sessionMessages.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { messages, total: messages.length, hasMore: false } }),
+    });
+    await act(async () => { await view.result.current.sessionStore.refreshLatestFromServer(VIEWED); });
+  };
+  return { loadHistory, dispatch, rows, echo, requestLatestMessages, onSessionIdle };
 };
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -111,6 +126,16 @@ describe('the answer to a send', () => {
     assert.equal(requestLatestMessages.mock.calls.length, 1);
     assert.deepEqual(onSessionIdle.mock.calls, [[VIEWED]], 'its turn is over already');
   });
+});
+
+it('dates the echo of a repeated send by its first copy, so its saved row takes its place', async () => {
+  const { dispatch, rows, echo, loadHistory } = renderChat();
+  echo({ id: 'local_2', content: 'run the tests', clientRequestId: 'send-1', timestamp: '2026-08-21T10:32:10.000Z' });
+  dispatch(event({
+    kind: 'chat_send_received', clientRequestId: 'send-1', duplicate: true, isProcessing: true, receivedAt: '2026-08-21T10:30:00.000Z',
+  }));
+  await loadHistory([event({ kind: 'text', role: 'user', id: 'saved', content: 'run the tests', timestamp: '2026-08-21T10:30:01.000Z' })]);
+  assert.deepEqual(rows(), ['text:run the tests']);
 });
 
 it('takes a Retry refused over a running turn off the screen, but keeps an edit the user typed', () => {
