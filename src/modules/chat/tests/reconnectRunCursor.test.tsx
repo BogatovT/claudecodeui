@@ -202,13 +202,17 @@ describe('the reconnect cursor', () => {
       { id: 'a1', role: 'assistant', content: 'Let me check the file.', timestamp: '2026-08-21T10:32:05.000Z' },
       { id: 't0', kind: 'tool_use', toolName: 'Read', toolId: 't0', timestamp: '2026-08-21T10:32:06.000Z' },
     ].map((row) => ({ sessionId: VIEWED, provider: 'claude', kind: 'text', ...row }));
-    vi.setSystemTime(new Date('2026-08-21T10:32:20.000Z'));
-    const { dispatch, rows, loadHistory } = renderChat();
-    await loadHistory(saved);
-    dispatch(event({ kind: 'stream_delta', content: 'Let', runId: 'run-1', seq: 9 }));
-    dispatch(event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1, timestamp: '2026-08-21T10:33:10.000Z' }));
+    // The history is there before the stream begins, or comes only after it.
+    for (const loadedFirst of [true, false]) {
+      vi.setSystemTime(new Date('2026-08-21T10:32:20.000Z'));
+      const { dispatch, rows, loadHistory } = renderChat();
+      if (loadedFirst) await loadHistory(saved);
+      dispatch(event({ kind: 'stream_delta', content: 'Let', runId: 'run-1', seq: 9 }));
+      if (!loadedFirst) await loadHistory(saved);
+      dispatch(event({ kind: 'tool_use', id: 't1', toolName: 'Bash', toolId: 't1', runId: 'run-2', seq: 1, timestamp: '2026-08-21T10:33:10.000Z' }));
 
-    assert.deepEqual(rows(), ['text:go', 'text:Let me check the file.', 'tool_use:Read', 'text:Let', 'tool_use:Bash']);
+      assert.deepEqual(rows(), ['text:go', 'text:Let me check the file.', 'tool_use:Read', 'text:Let', 'tool_use:Bash']);
+    }
   });
 
   it('replaces a cut-off reply once an older page brings the start of its turn', async () => {

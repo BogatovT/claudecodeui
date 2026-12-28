@@ -576,6 +576,8 @@ export type NormalizedMessage = {
    * alone, and an earlier reply of the turn may begin the same way.
    */
   repliesBefore?: number;
+  /** Set only on the client, on a streamed reply: when it began, on the server's clock. Its saved copy is written later. */
+  streamStartedAt?: string;
   /**
    * The provider's own id for the transcript row behind this message, when the
    * provider has stable per-row identity (today: Claude). Sent back as the

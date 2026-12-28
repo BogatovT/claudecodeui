@@ -234,6 +234,9 @@ function findServerTurnRangeByOrdinal(
   return { start, end };
 }
 
+/** How far the browser's idea of the server's time may be off (shared/serverClock). */
+const CLOCK_AGREEMENT_MS = 2_000;
+
 function isMainReply(message: NormalizedMessage): boolean {
   return message.kind === 'text' && message.role === 'assistant' && !message.parentToolUseId;
 }
@@ -267,10 +270,16 @@ function isAssistantTextEchoedInSameTurnOnServer(
 
   const turn = serverMessages.slice(turnRange.start + 1, turnRange.end);
   if (message.isCutOff) {
+    // The count tells the earlier replies apart when the history was loaded
+    // before the stream began, their time when it was not.
+    const startedAt = Date.parse(message.streamStartedAt ?? '') - CLOCK_AGREEMENT_MS;
     return turn
       .filter(isMainReply)
       .slice(message.repliesBefore ?? 0)
-      .some((serverMessage) => (serverMessage.content || '').trim().startsWith(assistantText));
+      .some((serverMessage) => (
+        (serverMessage.content || '').trim().startsWith(assistantText)
+        && !((readMessageTime(serverMessage) ?? startedAt) < startedAt)
+      ));
   }
 
   return turn.some((serverMessage) =>
@@ -907,7 +916,9 @@ export function useSessionStore() {
       content: accumulatedText,
     };
     const idx = slot.realtimeMessages.findIndex(m => m.id === streamId);
-    msg.repliesBefore = idx >= 0 ? slot.realtimeMessages[idx].repliesBefore : countRepliesInLastTurn(slot.merged);
+    const known = slot.realtimeMessages[idx];
+    msg.repliesBefore = known ? known.repliesBefore : countRepliesInLastTurn(slot.merged);
+    msg.streamStartedAt = known ? known.streamStartedAt : msg.timestamp;
     if (idx >= 0) {
       slot.realtimeMessages = [...slot.realtimeMessages];
       slot.realtimeMessages[idx] = msg;
