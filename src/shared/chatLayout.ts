@@ -21,7 +21,7 @@ export const CHAT_FONT_SIZE_RANGE = { min: 11, max: 24, stock: 14 } as const;
 export const CHAT_SIDE_PADDING_RANGE = { min: 0, max: 32, stock: 20 } as const;
 
 /** Line spacing of message text, as a multiple of the size; prose-sm's own is 1.71. */
-export const CHAT_LINE_HEIGHT_RANGE = { min: 1.2, max: 1.8, step: 0.05, stock: 1.71 } as const;
+export const CHAT_LINE_HEIGHT_RANGE = { min: 1.2, max: 1.8, step: 0.01, stock: 1.71 } as const;
 
 // What the first version of these settings stored (named steps).
 const LEGACY_FONT_SIZES: Record<string, number | null> = { small: 13, default: null, large: 16, xlarge: 18 };
