@@ -516,7 +516,11 @@ export function useChatSessionState({
     const rowBox = row.getBoundingClientRect();
     const rowOffset = rowBox.top + rowBox.height / 2 - paneTop - container.clientHeight / 2;
     const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) setIsUserScrolledUp(true);
+    if (distanceFromBottom - rowOffset > BOTTOM_REST_TOLERANCE_PX) {
+      setIsUserScrolledUp(true);
+      // The pane observer reads the ref, and may fire before it is synced.
+      isUserScrolledUpRef.current = true;
+    }
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, []);
 

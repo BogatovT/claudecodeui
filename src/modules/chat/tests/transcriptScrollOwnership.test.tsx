@@ -683,8 +683,9 @@ describe('the transcript pane shrinking under the reader', () => {
     // or (no project yet) it mounts with the project's selection.
     (view.result.current.scrollContainerRef as { current: HTMLDivElement | null }).current = container;
     act(() => { view.rerender({ active: true, withProject: true }); });
-    const resize = () => act(() => { for (const callback of observers) callback(); });
-    return { view, resize };
+    const fireObservers = () => { for (const callback of observers) callback(); };
+    const resize = () => act(fireObservers);
+    return { view, resize, fireObservers };
   }
 
   it('keeps a reader at the bottom there when the composer grows', async () => {
@@ -718,6 +719,30 @@ describe('the transcript pane shrinking under the reader', () => {
     resize();
 
     assert.equal(container.scrollTop(), 5000 - 460);
+  });
+
+  it('leaves a jump to an earlier row alone when the pane shrinks in the same frame', async () => {
+    const container = createResizableContainer(5000, 500);
+    const { view, fireObservers } = await renderAttached(container.element);
+    // The scroll to the bottom on opening takes a few frames; it is over by the jump.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const earlier = view.result.current.chatMessages[0];
+    const row = document.createElement('div');
+    row.setAttribute('data-message-timestamp', String(earlier.timestamp));
+    row.scrollIntoView = vi.fn();
+    row.getBoundingClientRect = () => ({ top: -3000, height: 40 } as DOMRect);
+    container.element.appendChild(row);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
+
+    container.setScrollTop(4400);
+    act(() => {
+      view.result.current.revealMessage(earlier);
+      container.size.clientHeight = 460;
+      fireObservers();
+    });
+
+    assert.equal(vi.mocked(row.scrollIntoView).mock.calls.length, 1);
+    assert.equal(container.scrollTop(), 4400);
   });
 
   it('leaves a reader who scrolled up where they are', async () => {
