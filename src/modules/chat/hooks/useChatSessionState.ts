@@ -522,35 +522,20 @@ export function useChatSessionState({
 
   // The pane shrinks when the composer grows (the activity indicator or a
   // queued card appearing, the phone keyboard opening) while its scrollTop
-  // stays put, so the last lines would slide under the composer. A reader who
-  // was at the bottom before the shrink is kept there; one who scrolled up is
-  // left alone.
+  // stays put, so the last lines would slide under the composer. A view that
+  // follows the bottom is pinned again; a reader who scrolled up, or jumped to
+  // an earlier row, is left alone.
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!isActive || !container || typeof ResizeObserver === 'undefined') return undefined;
-    // Whether the reader was at the bottom, taken before the layout changes:
-    // after a resize the content may have grown too (text wrapping in a
-    // narrower pane), so the new measurements cannot tell.
     let lastHeight = container.clientHeight;
-    let wasAtBottom = true;
-    const record = () => {
-      lastHeight = container.clientHeight;
-      wasAtBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 50;
-    };
-    record();
     const observer = new ResizeObserver(() => {
-      const shrunk = container.clientHeight < lastHeight;
-      if (shrunk && wasAtBottom && !isUserScrolledUpRef.current) {
-        container.scrollTop = container.scrollHeight;
-      }
-      record();
+      const height = container.clientHeight;
+      if (height < lastHeight && !isUserScrolledUpRef.current) container.scrollTop = container.scrollHeight;
+      lastHeight = height;
     });
     observer.observe(container);
-    container.addEventListener('scroll', record, { passive: true });
-    return () => {
-      observer.disconnect();
-      container.removeEventListener('scroll', record);
-    };
+    return () => observer.disconnect();
     // The project joins the session id: selecting one mounts the pane while no
     // session is chosen yet.
   }, [isActive, selectedProject?.projectId, selectedSession?.id]);
