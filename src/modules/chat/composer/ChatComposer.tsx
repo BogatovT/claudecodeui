@@ -377,6 +377,15 @@ export default function ChatComposer({
 
       {notice}
 
+      {!hasPendingPermissions && (
+        // Keep the tabs below follow-up cards and outside the scrollable transcript.
+        <div className="pointer-events-none relative z-10 translate-y-px bg-transparent">
+          <div className="chat-content-width mx-auto">
+            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+          </div>
+        </div>
+      )}
+
       {/* The question panel replaces the input, but how to answer often depends on
           how much context is left, so the token usage stays reachable below it. */}
       {hasQuestionPanel && (
