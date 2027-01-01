@@ -435,7 +435,8 @@
     "editAndResend": "Edit and resend",
     "forkFromHere": "Fork from here",
     "answeredBy": "Answered by {{model}}",
-    "retry": "Send again"
+    "retry": "Send again",
+    "forking": "Creating the fork…"
   },
   "quote": {
     "reply": "Quote in reply",

@@ -79,10 +79,9 @@ type ChatMessagesPaneProps = {
   onEditMessage?: (message: ChatMessage) => void;
   /** Branches the conversation into a new session ending at a message. */
   onForkFromMessage?: (message: ChatMessage) => void;
-  /** Sends one of the reader's messages again. */
   onRetryMessage?: (message: ChatMessage) => void;
-  /** Retry is off while the chat is answering. */
   retryDisabled?: boolean;
+  forkingAnchorId?: string | null;
   /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
   /** Puts text selected in a reply into the composer as a quote. */
@@ -149,6 +148,7 @@ function ChatMessagesPane({
   onForkFromMessage,
   onRetryMessage,
   retryDisabled = false,
+  forkingAnchorId = null,
   onLoadFullTranscript,
   onQuoteInReply,
   onQuoteInNewSession,
@@ -231,7 +231,7 @@ function ChatMessagesPane({
           </div>
         </div>
       )}
-      <div className="mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
+      <div className="chat-pane-padding mx-auto w-full chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4">
       {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
         <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
           <div className="flex items-center justify-center space-x-2">
@@ -371,6 +371,7 @@ function ChatMessagesPane({
                     onForkFromMessage={onForkFromMessage}
                     onRetryMessage={onRetryMessage}
                     retryDisabled={retryDisabled}
+                    forkingAnchorId={forkingAnchorId}
                     onOpenQuoteSource={onOpenQuoteSource}
                   />
                 </LazyMessageRow>
