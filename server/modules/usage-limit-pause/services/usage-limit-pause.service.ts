@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { sessionsDb, scheduledMessagesDb, userDb, userPreferencesDb } from '@/modules/database/index.js';
+import { idleCompaction } from '@/modules/idle-compaction/index.js';
 import { claudeUsageLimitService } from '@/modules/providers/index.js';
 import {
   USAGE_LIMIT_PAUSE_OPTION,
@@ -25,12 +26,17 @@ import type { ClaudeUsageReport, LLMProvider, NormalizedMessage } from '@/shared
  * At ASK_AT the running turn is asked (through steering) to reach a stopping
  * point; at STOP_AT it is interrupted. Either way the continuation is an
  * ordinary scheduled message, so it survives a restart and shows in the chat
- * with a cancel button.
+ * with a cancel button. When the reset is further away than the prompt cache
+ * lives, the chat is compacted right away, if idle compaction is on.
  */
 const ASK_AT = 0.95;
 const STOP_AT = 0.98;
 /** Continuations in a row, with no message from the user in between. */
 const MAX_CONTINUATIONS = 3;
+/** With a reset sooner than this the prompt cache is still warm at the continuation. */
+const COMPACT_IF_RESET_AFTER_MS = 54 * 60 * 1000;
+/** Leaves an interrupted CLI time to finish its transcript before `/compact` resumes it. */
+const COMPACT_DELAY_MS = 5_000;
 /** The reset time is stated to the minute at best; not a second too early. */
 const RESUME_MARGIN_MS = 60 * 1000;
 /**
@@ -75,6 +81,8 @@ type UsageLimitPauseDependencies = {
   getLastContinuation: (sessionId: string) => { attempt: number; sentAt: number } | null;
   scheduleContinuation: (input: { sessionId: string; content: string; at: number; attempt: number }) => void;
   cancelContinuations: (sessionId: string) => void;
+  isCompacting: (sessionId: string) => boolean;
+  compactNow: (sessionId: string) => Promise<void>;
   log: (message: string) => void;
 };
 
@@ -103,6 +111,7 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
   const watches = new Map<string, Watch>();
   let report: (ClaudeUsageReport & { at: number }) | null = null;
   let recheckTimer: unknown = null;
+  const compactTimers = new Set<unknown>();
   let closed = false;
 
   const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -183,7 +192,8 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
     },
 
     handleRunStarted(sessionId: string): void {
-      if (closed) return;
+      // A compaction is neither the user's turn nor work to pause.
+      if (closed || dependencies.isCompacting(sessionId)) return;
       if (dependencies.getProvider(sessionId) !== 'claude') return;
       const now = dependencies.now();
       const continuation = dependencies.getLastContinuation(sessionId);
@@ -244,13 +254,25 @@ export function createUsageLimitPauseService(dependencies: UsageLimitPauseDepend
         attempt: watch.attempt + 1,
       });
       dependencies.log(`[UsageLimitPause] ${sessionId}: paused until ${new Date(resetsAt).toISOString()}`);
+
+      // At the limit itself there is nothing left to compact with.
+      if (hitLimit || resetsAt - now <= COMPACT_IF_RESET_AFTER_MS) return;
+      const timer = dependencies.setTimer(() => {
+        compactTimers.delete(timer);
+        dependencies.compactNow(sessionId).catch((error: unknown) => {
+          dependencies.log(`[UsageLimitPause] ${sessionId}: ${describe(error)}`);
+        });
+      }, COMPACT_DELAY_MS);
+      compactTimers.add(timer);
     },
 
     /** Stops acting (server shutdown). Scheduled continuations stay. */
     close(): void {
       closed = true;
       if (recheckTimer !== null) dependencies.clearTimer(recheckTimer);
+      for (const timer of compactTimers) dependencies.clearTimer(timer);
       recheckTimer = null;
+      compactTimers.clear();
       watches.clear();
     },
   };
@@ -263,9 +285,9 @@ function readPreferences(): Record<string, unknown> {
 
 function isEnabledInUiPreferences(): boolean {
   const uiPreferences = readPreferences().uiPreferences;
-  if (!uiPreferences || typeof uiPreferences !== 'object') return false;
+  if (!uiPreferences || typeof uiPreferences !== 'object') return true;
   const value = (uiPreferences as Record<string, unknown>).usageLimitPause;
-  return value === true || value === 'true';
+  return value !== false && value !== 'false';
 }
 
 let service: ReturnType<typeof createUsageLimitPauseService> | null = null;
@@ -337,6 +359,8 @@ export function initializeUsageLimitPause(runtime: ProviderRuntimeGateway): void
       });
     },
     cancelContinuations: cancelPendingPauses,
+    isCompacting: idleCompaction.isCompacting,
+    compactNow: idleCompaction.compactNow,
     log: (message) => console.log(message),
   });
   unsubscribers = [

@@ -340,7 +340,7 @@ test('Option/Alt+Enter asks the side question even when the command menu has a m
   }));
 
   const { view, of, types } = render({ isLoading: false, processingSessions: new Map() as SessionActivityMap });
-  await waitFor(() => assert.equal(view.result.current.slashCommandsCount, 1, 'the /help command loaded'));
+  await waitFor(() => assert.equal(view.result.current.slashCommandsCount, 2, 'the /help command and the /compact of Claude loaded'));
 
   const text = 'What does /help';
   await act(async () => {
@@ -382,7 +382,7 @@ test('plain Enter in the command menu still runs the matched command, not a side
   vi.stubGlobal('fetch', fetchMock);
 
   const { view, types } = render({ isLoading: false, processingSessions: new Map() as SessionActivityMap });
-  await waitFor(() => assert.equal(view.result.current.slashCommandsCount, 1, 'the /help command loaded'));
+  await waitFor(() => assert.equal(view.result.current.slashCommandsCount, 2, 'the /help command and the /compact of Claude loaded'));
 
   const text = 'What does /help';
   await act(async () => {

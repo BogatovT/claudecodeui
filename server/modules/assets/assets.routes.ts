@@ -9,10 +9,11 @@ import {
   isAllowedImageMimeType,
   openStoredAttachmentAsset,
 } from '@/modules/assets/services/image-assets.service.js';
+import { decodeUploadFileName } from '@/shared/upload-file-name.js';
 
 const router = express.Router();
 const IMAGE_UPLOAD_LIMITS = { fileSize: 5 * 1024 * 1024, files: 5 };
-const FILE_UPLOAD_LIMITS = { fileSize: 10 * 1024 * 1024, files: 10 };
+const FILE_UPLOAD_LIMITS = { fileSize: 50 * 1024 * 1024, files: 10 };
 
 // Multer writes uploads straight into the global assets folder; the service
 // owns the folder location and the response record shape.
@@ -23,6 +24,8 @@ const storage = multer.diskStorage({
       .catch((error) => cb(error as Error, ''));
   },
   filename: (req, file, cb) => {
+    // Every record built from this upload reads the name the browser meant.
+    file.originalname = decodeUploadFileName(file.originalname);
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
     const sanitizedName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
     cb(null, `${uniqueSuffix}-${sanitizedName}`);
@@ -64,7 +67,7 @@ router.post('/images', createAssetUploadMiddleware(upload.array('images', IMAGE_
 /**
  * Stores provider-neutral chat attachments. Files of any MIME type are
  * accepted because providers inspect them as data through their file-reading
- * tools; uploads are capped at 10 files and 10MB per file.
+ * tools; uploads are capped at 10 files and 50MB per file.
  */
 router.post('/files', createAssetUploadMiddleware(attachmentUpload.array('files', FILE_UPLOAD_LIMITS.files), {
   kind: 'files', maxBytes: FILE_UPLOAD_LIMITS.fileSize, maxFiles: FILE_UPLOAD_LIMITS.files,

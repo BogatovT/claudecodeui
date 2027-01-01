@@ -5,7 +5,7 @@ import { applyChatLayout } from '@/shared/chatLayout';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 
 /**
- * Keeps chat messages in the font, line spacing and side padding chosen in Settings.
+ * Keeps chat messages in the font, text size and side padding chosen in Settings.
  *
  * Used by ChatInterface. It follows the preference store rather than reading
  * once, because the stored value arrives from the server after the first
@@ -13,7 +13,7 @@ import { subscribeToUserPreferences } from '@/shared/userSettings';
  */
 export function useChatFontFamily(): void {
   useEffect(() => {
-    // The line spacing and side padding chosen next to the font follow the same store.
+    // The text size and side padding chosen next to the font follow the same store.
     const apply = () => {
       applyChatFontFamily();
       applyChatLayout();

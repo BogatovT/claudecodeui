@@ -369,3 +369,29 @@ test('a busy session is skipped before its transcript is read', async () => {
 
   assert.deepEqual(reads, []);
 });
+
+test('compactNow compacts without the idle delay, once, and marks the run as a compaction', async () => {
+  const { service, timers, compactions, advance } = harness();
+  service.handleRunSettled('s1');
+  await service.compactNow('s1');
+  assert.deepEqual(compactions, [['s1', 1]]);
+  assert.equal(service.isCompacting('s1'), true);
+  service.handleRunSettled('s1'); // the /compact turn settles
+  assert.equal(service.isCompacting('s1'), false);
+  await advance(54 * MINUTE);
+  assert.equal(timers.size, 0);
+  assert.equal(compactions.length, 1);
+});
+
+test('compactNow keeps to the switch, and leaves a busy session its idle timer', async () => {
+  const off = harness({ isEnabledByUser: () => false });
+  off.service.handleRunSettled('s1');
+  await off.service.compactNow('s1');
+  assert.deepEqual(off.compactions, []);
+
+  const busy = harness({ isBusy: () => true });
+  busy.service.handleRunSettled('s1');
+  await busy.service.compactNow('s1');
+  assert.deepEqual(busy.compactions, []);
+  assert.equal(busy.timers.size, 1);
+});

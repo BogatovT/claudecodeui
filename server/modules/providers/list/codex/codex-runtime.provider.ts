@@ -28,7 +28,7 @@ import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
 import { codexAppServer } from './codex-app-server.client.js';
-import { createCodexFileChangeDiffReader } from '@/modules/providers/list/codex/codex-rollout-diffs.js';
+import { createCodexFileChangeDiffReader } from './codex-rollout-diffs.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 
 type ActiveCodexSession = {

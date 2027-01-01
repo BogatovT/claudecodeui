@@ -59,9 +59,9 @@ test('assembles built-in, deduped skills and custom commands in that order', asy
   await waitFor(() => assert.equal(result.current.isLoading, false));
   assert.deepEqual(
     result.current.commands.map((command) => [command.name, command.type]),
-    [['/help', 'built-in'], ['/review', 'skill'], ['/commit', 'skill'], ['/deploy', 'custom']],
+    [['/help', 'built-in'], ['/compact', 'skill'], ['/review', 'skill'], ['/commit', 'skill'], ['/deploy', 'custom']],
   );
-  const review = result.current.commands[1];
+  const review = result.current.commands[2];
   assert.equal(review.namespace, 'skill');
   assert.equal(review.path, '/a');
   assert.deepEqual(review.metadata, {
@@ -106,7 +106,7 @@ test('a failed skills request keeps the server commands', async () => {
   const { result } = renderHook(() => useProjectSlashCommands(project, 'claude'));
 
   await waitFor(() => assert.equal(result.current.isLoading, false));
-  assert.deepEqual(result.current.commands.map((command) => command.name), ['/clear']);
+  assert.deepEqual(result.current.commands.map((command) => command.name), ['/clear', '/compact']);
   assert.equal(result.current.error, false);
 });
 
@@ -124,6 +124,24 @@ test('a disabled consumer does not request until it is enabled', async () => {
   assert.deepEqual(result.current.commands, []);
 
   rerender({ enabled: true });
-  await waitFor(() => assert.equal(result.current.commands.length, 1));
+  await waitFor(() => assert.equal(result.current.commands.length, 2));
   assert.equal(listCommands.mock.calls.length, 1);
+});
+
+test('Claude\'s own /compact is offered and passes through to the CLI; other providers do not get it', async () => {
+  listCommands.mockResolvedValue(jsonResponse({ builtIn: [{ name: '/help', description: 'Show help' }], custom: [] }));
+  listSkills.mockResolvedValue(jsonResponse({ success: true, data: { skills: [] } }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const claude = renderHook(() => useProjectSlashCommands(project, 'claude'));
+  await waitFor(() => assert.equal(claude.result.current.isLoading, false));
+  const compact = claude.result.current.commands.find((command) => command.name === '/compact');
+  assert.ok(compact, 'listed for Claude');
+  // A skill-type entry is sent as the message instead of being executed by the app.
+  assert.equal(compact.type, 'skill');
+  assert.equal(compact.namespace, 'builtin');
+
+  const codex = renderHook(() => useProjectSlashCommands(project, 'codex'));
+  await waitFor(() => assert.equal(codex.result.current.isLoading, false));
+  assert.equal(codex.result.current.commands.some((command) => command.name === '/compact'), false);
 });

@@ -25,6 +25,7 @@ function harness(overrides: Partial<Dependencies> = {}) {
   const stopped: string[] = [];
   const scheduled: Array<{ sessionId: string; content: string; at: number; attempt: number }> = [];
   const cancelled: string[] = [];
+  const compacted: string[] = [];
   const service = createUsageLimitPauseService({
     now: () => now,
     setTimer: (run, delayMs) => { const id = nextId++; timers.set(id, { run, at: now + delayMs }); return id; },
@@ -39,6 +40,8 @@ function harness(overrides: Partial<Dependencies> = {}) {
     getLastContinuation: () => null,
     scheduleContinuation: (input) => { scheduled.push(input); },
     cancelContinuations: (sessionId) => { cancelled.push(sessionId); },
+    isCompacting: () => false,
+    compactNow: async (sessionId) => { compacted.push(sessionId); },
     log: () => {},
     ...overrides,
   });
@@ -71,7 +74,7 @@ function harness(overrides: Partial<Dependencies> = {}) {
     }
     await new Promise((resolve) => { setImmediate(resolve); });
   };
-  return { service, timers, start, settle, say, refuse, useTool, report, advance, steered, stopped, scheduled, cancelled };
+  return { service, timers, start, settle, say, refuse, useTool, report, advance, steered, stopped, scheduled, cancelled, compacted };
 }
 
 test('a working turn is asked once at 95%, then continued after the reset', async () => {
@@ -151,6 +154,8 @@ test('a turn started past 98% is not interrupted, only continued once refused', 
   h.refuse('s1');
   h.settle('s1');
   assert.equal(h.scheduled.length, 1);
+  await h.advance(10_000);
+  assert.deepEqual(h.compacted, [], 'nothing is left to compact with');
 });
 
 test('a turn that says nothing is left is not continued', async () => {
@@ -174,8 +179,25 @@ test('a turn the user stopped stays stopped', async () => {
   assert.deepEqual(h.scheduled, []);
 });
 
-test('the user\'s next turn cancels the continuation', () => {
-  const h = harness();
+test('a far reset compacts the paused chat; a near one keeps the warm cache', async () => {
+  for (const [minutesToReset, expected] of [[55, ['s1']], [54, []]] as const) {
+    const h = harness();
+    h.start('s1');
+    h.useTool('s1');
+    h.report(0.95, { fiveHourResetsAt: minutesToReset * MINUTE });
+    h.settle('s1');
+    await h.advance(5_000);
+    assert.deepEqual(h.compacted, expected, `${minutesToReset} minutes`);
+  }
+});
+
+test('the user\'s next turn cancels the continuation, a compaction does not', () => {
+  let compacting = false;
+  const h = harness({ isCompacting: () => compacting });
+  h.start('s1');
+  assert.deepEqual(h.cancelled, ['s1']);
+  h.settle('s1');
+  compacting = true;
   h.start('s1');
   assert.deepEqual(h.cancelled, ['s1']);
 });
@@ -292,6 +314,8 @@ test('a report about the next window does not move a pause already asked for', a
   h.settle('s1');
   assert.equal(h.scheduled.length, 1);
   assert.ok(h.scheduled[0].at <= 2 * MINUTE, 'unexpected delay until minute ' + h.scheduled[0].at / MINUTE);
+  await h.advance(10_000);
+  assert.deepEqual(h.compacted, [], 'the cache is still warm at the continuation');
 });
 
 test('a turn that works on into the next window is asked, and stopped, again there', async () => {

@@ -5,19 +5,20 @@ import { afterEach, beforeEach, test } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
 import ChatLayoutSettingsRows from '@/modules/settings/tabs/ChatLayoutSettingsRows';
-import {
-  applyChatLayout,
-  readChatLineHeight,
-  readChatSidePadding,
-  writeChatLineHeight,
-  writeChatSidePadding,
-} from '@/shared/chatLayout';
+import { applyChatLayout, readChatFontSize, readChatLineHeight, readChatSidePadding, writeChatFontSize, writeChatLineHeight, writeChatSidePadding } from '@/shared/chatLayout';
+import { writeUserPreference } from '@/shared/userSettings';
 
-/** The line spacing of chat text and the side padding on phones, chosen next to the message font. */
+/**
+ * Chat text size and the phone side padding are chosen in pixels next to the
+ * message font. The first version offered named steps and only moved each
+ * row's 12px, so "no padding" still left the transcript's own 8px; a chosen
+ * padding now replaces the whole space (data-chat-side-padding in index.css).
+ */
 
 const root = () => document.documentElement;
 
 beforeEach(() => {
+  writeChatFontSize(null);
   writeChatSidePadding(null);
   writeChatLineHeight(null);
   applyChatLayout();
@@ -26,18 +27,28 @@ beforeEach(() => {
 afterEach(async () => { await i18n.changeLanguage('en'); });
 
 test('the stock layout sets nothing', () => {
+  assert.equal(root().style.getPropertyValue('--chat-font-size'), '');
   assert.equal(root().style.getPropertyValue('--chat-side-padding'), '');
   assert.equal(root().hasAttribute('data-chat-side-padding'), false);
 });
 
-test('a side padding replaces the stock one, zero included, and is kept in range', () => {
+test('pixel values reach the page, zero padding included, and are kept in range', () => {
+  writeChatFontSize(17);
   writeChatSidePadding(0);
   applyChatLayout();
+  assert.equal(root().style.getPropertyValue('--chat-font-size'), '17px');
   assert.equal(root().style.getPropertyValue('--chat-side-padding'), '0px');
   assert.equal(root().hasAttribute('data-chat-side-padding'), true);
 
-  writeChatSidePadding(99);
-  assert.equal(readChatSidePadding(), 32);
+  writeChatFontSize(99);
+  assert.equal(readChatFontSize(), 24);
+});
+
+test('the named steps stored by the first version are read as pixels', () => {
+  writeUserPreference('chatSidePadding', 'none');
+  writeUserPreference('chatFontSize', 'large');
+  assert.equal(readChatSidePadding(), 0);
+  assert.equal(readChatFontSize(), 16);
 });
 
 test('the sliders show pixels in Russian, store a change and reset to the stock layout', async () => {
@@ -51,7 +62,7 @@ test('the sliders show pixels in Russian, store a change and reset to the stock 
   assert.equal(readChatSidePadding(), 4);
   assert.ok(screen.getByText('4 px'));
 
-  fireEvent.click(screen.getAllByRole('button', { name: 'Сбросить' })[1]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Сбросить' })[2]);
   assert.equal(readChatSidePadding(), null);
 });
 

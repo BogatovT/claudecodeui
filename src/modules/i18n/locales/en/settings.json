@@ -110,7 +110,7 @@
       "insertTitle": "Insert {{command}} into the chat"
     },
     "usageLimitPause": "Pause before the 5-hour limit",
-    "usageLimitPauseDescription": "At 95% of the plan's 5-hour limit Claude is asked to reach a stopping point, at 98% the reply is interrupted. After the reset the work continues by itself, unless you wrote something meanwhile."
+    "usageLimitPauseDescription": "At 95% of the plan's 5-hour limit Claude is asked to reach a stopping point, at 98% the reply is interrupted. After the reset the work continues by itself, unless you wrote something meanwhile. If the reset is more than 54 minutes away, a large chat is compacted first, when \"Compact idle chats\" is on."
   },
   "terminalShortcuts": {
     "title": "Terminal Shortcuts",
@@ -302,7 +302,11 @@
       "description": "Space between the screen edge and the messages and the input on a phone. Standard: {{value}} px."
     },
     "chatLayoutReset": "Reset",
-    "chatLayoutStock": "Standard value"
+    "chatLayoutStock": "Standard value",
+    "chatFontSize": {
+      "label": "Text size",
+      "description": "Size of the text of chat messages. Standard: {{value}} px."
+    }
   },
   "mcpForm": {
     "title": {

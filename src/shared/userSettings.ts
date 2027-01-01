@@ -31,6 +31,8 @@ export type UserPreferences = {
   selectedProvider: string;
   /** The font names the user typed for chat messages; empty means the default. */
   chatFontFamily: string;
+  /** Size of chat text, in px (shared/chatLayout); null keeps the stock one. */
+  chatFontSize: number | null;
   /** Side padding of the transcript on phones, in px (shared/chatLayout); null keeps the stock one. */
   chatSidePadding: number | null;
   /** Line spacing of chat text, a multiple of its size (shared/chatLayout); null keeps the stock one. */
@@ -77,6 +79,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   selectedProvider: 'selected-provider',
   // Unused: this preference was never kept in localStorage.
   chatFontFamily: '',
+  chatFontSize: '',
   chatSidePadding: '',
   chatLineHeight: '',
 };

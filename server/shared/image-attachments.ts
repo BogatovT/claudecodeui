@@ -419,9 +419,11 @@ export const MAX_INLINE_IMAGES_TOTAL_BYTES = 20 * 1024 * 1024;
 
 /**
  * Used by the Claude runtime to decide which images of a turn travel inside
- * the message. An image past the limits would be refused by the API, so it is
- * named by path instead, like any other attached file, and Claude opens it
- * with its own reading tool.
+ * the message. Inline images are base64 in one JSON line, and they are sent
+ * again with every later request of the conversation, so a few large photos
+ * would outgrow the API's request (ten of 40 MB do not even fit in one
+ * JavaScript string). Images past the limits are named by path instead, like
+ * any other attached file, and Claude opens them with its own reading tool.
  */
 export async function splitInlineImages(
   images: unknown,

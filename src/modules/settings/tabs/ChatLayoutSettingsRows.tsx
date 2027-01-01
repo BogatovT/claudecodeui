@@ -3,16 +3,19 @@ import { useTranslation } from 'react-i18next';
 
 import SettingsRow from '@/modules/settings/SettingsRow';
 import {
+  CHAT_FONT_SIZE_RANGE,
   CHAT_LINE_HEIGHT_RANGE,
   CHAT_SIDE_PADDING_RANGE,
+  readChatFontSize,
   readChatLineHeight,
   readChatSidePadding,
+  writeChatFontSize,
   writeChatLineHeight,
   writeChatSidePadding,
 } from '@/shared/chatLayout';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 
-type LayoutSliderProps = {
+type PixelSliderProps = {
   label: string;
   value: number | null;
   range: { min: number; max: number; stock: number; step?: number };
@@ -26,7 +29,7 @@ type LayoutSliderProps = {
 const formatPixels = (value: number) => `${value} px`;
 
 /** A slider with its value beside it (whole pixels unless told otherwise); Reset returns to the stock layout. */
-function LayoutSlider({ label, value, range, format = formatPixels, onChange, resetLabel, stockLabel }: LayoutSliderProps) {
+function PixelSlider({ label, value, range, format = formatPixels, onChange, resetLabel, stockLabel }: PixelSliderProps) {
   const shown = value ?? range.stock;
   const text = format(shown);
   return (
@@ -57,17 +60,19 @@ function LayoutSlider({ label, value, range, format = formatPixels, onChange, re
 }
 
 /**
- * Rendered by AppearanceSettingsTab next to the message font: the line
- * spacing of chat text and the side padding of the transcript on phones. The stock
- * layout stays as it is until a value is chosen (shared/chatLayout).
+ * Rendered by AppearanceSettingsTab next to the message font: the size and
+ * line spacing of chat text and the side padding of the transcript on phones. The
+ * stock layout stays as it is until a value is chosen (shared/chatLayout).
  */
 export default function ChatLayoutSettingsRows() {
   const { t, i18n } = useTranslation('settings');
+  const fontSize = useSyncExternalStore(subscribeToUserPreferences, readChatFontSize);
   const sidePadding = useSyncExternalStore(subscribeToUserPreferences, readChatSidePadding);
   const lineHeight = useSyncExternalStore(subscribeToUserPreferences, readChatLineHeight);
   const lineHeightLabel = t('appearanceSettings.chatLineHeight.label', { defaultValue: 'Line spacing' });
   // 1.4 reads "1,40" in Russian: the reader's own decimal separator.
   const formatLineHeight = (value: number) => value.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sizeLabel = t('appearanceSettings.chatFontSize.label', { defaultValue: 'Text size' });
   const paddingLabel = t('appearanceSettings.chatSidePadding.label', { defaultValue: 'Side padding on phones' });
   const resetLabel = t('appearanceSettings.chatLayoutReset', { defaultValue: 'Reset' });
   const stockLabel = t('appearanceSettings.chatLayoutStock', { defaultValue: 'Standard value' });
@@ -76,13 +81,30 @@ export default function ChatLayoutSettingsRows() {
     <>
       <SettingsRow
         stacked
+        label={sizeLabel}
+        description={t('appearanceSettings.chatFontSize.description', {
+          defaultValue: 'Size of the text of chat messages. Standard: {{value}} px.',
+          value: CHAT_FONT_SIZE_RANGE.stock,
+        })}
+      >
+        <PixelSlider
+          label={sizeLabel}
+          value={fontSize}
+          range={CHAT_FONT_SIZE_RANGE}
+          onChange={writeChatFontSize}
+          resetLabel={resetLabel}
+          stockLabel={stockLabel}
+        />
+      </SettingsRow>
+      <SettingsRow
+        stacked
         label={lineHeightLabel}
         description={t('appearanceSettings.chatLineHeight.description', {
           defaultValue: 'Space between lines of chat text, as a multiple of the text size. Standard: {{value}}.',
           value: formatLineHeight(CHAT_LINE_HEIGHT_RANGE.stock),
         })}
       >
-        <LayoutSlider
+        <PixelSlider
           label={lineHeightLabel}
           value={lineHeight}
           range={CHAT_LINE_HEIGHT_RANGE}
@@ -100,7 +122,7 @@ export default function ChatLayoutSettingsRows() {
           value: CHAT_SIDE_PADDING_RANGE.stock,
         })}
       >
-        <LayoutSlider
+        <PixelSlider
           label={paddingLabel}
           value={sidePadding}
           range={CHAT_SIDE_PADDING_RANGE}

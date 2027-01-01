@@ -783,8 +783,11 @@
     }
   }
 
-  /* Line spacing of chat text, from Settings (shared/chatLayout); stock is prose-sm's own. */
+  /* Chat text size from Settings (shared/chatLayout). prose-sm sets the size
+     in rem and everything inside it in em, so one value scales the whole
+     message, headings and lists included. */
   .chat-message .prose-sm {
+    font-size: var(--chat-font-size, 0.875rem);
     line-height: var(--chat-line-height, 1.7142857);
   }
 

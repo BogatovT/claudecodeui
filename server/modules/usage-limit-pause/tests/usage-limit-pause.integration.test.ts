@@ -13,11 +13,10 @@ import {
   userDb,
   userPreferencesDb,
 } from '@/modules/database/index.js';
-import { claudeUsageLimitService, sessionsService } from '@/modules/providers/index.js';
+import { claudeUsageLimitService } from '@/modules/providers/index.js';
 import {
   closeScheduledMessageDispatcher,
   initializeScheduledMessageDispatcher,
-  scheduledMessagesService,
 } from '@/modules/scheduled-messages/index.js';
 import { closeUsageLimitPause, initializeUsageLimitPause } from '@/modules/usage-limit-pause/index.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
@@ -86,7 +85,6 @@ async function withPausedServer(
     sessionsDb.createAppSession(SESSION_ID, 'claude', directory, 'Paused session');
     userPreferencesDb.savePreferences(userId, {
       userLanguage: 'ru',
-      uiPreferences: { usageLimitPause: true },
       claudePermissions: { allowedTools: ['Read'], disallowedTools: ['WebFetch'], skipPermissions: false },
     });
     initializeUsageLimitPause(runtime);
@@ -168,9 +166,9 @@ test('an interrupted turn ends as stopped, and the user\'s own next message repl
   });
 });
 
-test('without the Quick Settings switch nothing is paused', async () => {
+test('the Quick Settings switch turns it off', async () => {
   await withPausedServer(async ({ userId, steered, aborted, runtime, finishTurn }) => {
-    userPreferencesDb.savePreferences(userId, { uiPreferences: {} });
+    userPreferencesDb.savePreferences(userId, { uiPreferences: { usageLimitPause: false } });
     void runDetachedChatTurn({ sessionId: SESSION_ID, userId, content: 'long task' }, { runtime });
     await tick();
     reportUsage(0.9, Date.now() + HOUR);
@@ -180,22 +178,5 @@ test('without the Quick Settings switch nothing is paused', async () => {
     finishTurn();
     await tick();
     assert.deepEqual(scheduledMessagesDb.listPendingForSession(SESSION_ID), []);
-  });
-});
-
-test('clearing the context calls off the continuation, not the user\'s own scheduled message', async () => {
-  await withPausedServer(async ({ userId }) => {
-    const schedule = (options: Record<string, unknown>) => scheduledMessagesService.schedule({
-      userId,
-      sessionId: SESSION_ID,
-      content: 'Continue',
-      options,
-      scheduledFor: new Date(Date.now() + HOUR).toISOString(),
-    });
-    schedule({ usageLimitPause: { attempt: 1 } });
-    const manual = schedule({});
-    sessionsDb.assignProviderSessionId(SESSION_ID, 'native-session');
-    assert.equal((await sessionsService.clearSessionContext(SESSION_ID)).cleared, true);
-    assert.deepEqual(scheduledMessagesDb.listPendingForSession(SESSION_ID).map((row) => row.id), [manual.id]);
   });
 });
