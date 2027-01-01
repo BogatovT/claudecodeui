@@ -437,6 +437,7 @@ async function dispatchRun(
     if (run.status !== 'running') {
       return { started: true, error: 'The run was stopped before it started.' };
     }
+    chatRunRegistry.markStarted(run);
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

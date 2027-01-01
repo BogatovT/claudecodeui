@@ -19,3 +19,31 @@ test('a rate_limit_event decides whether the account is past its plan limit', ()
   claudeUsageLimitService.record({ status: 'allowed_warning', isUsingOverage: false });
   assert.equal(claudeUsageLimitService.isPastPlanLimit(), false, 'near the limit is still within it');
 });
+
+test('a report carries both windows, in milliseconds, to its listeners', () => {
+  const reports: unknown[] = [];
+  const unsubscribe = claudeUsageLimitService.onReport((report) => { reports.push(report); });
+  // As Claude Code 2.1.352 sends it.
+  claudeUsageLimitService.record({
+    status: 'allowed',
+    resetsAt: 1798284000,
+    rateLimitType: 'five_hour',
+    overageStatus: 'rejected',
+    isUsingOverage: false,
+    unifiedWindows: {
+      five_hour: { utilization: 0.02, resetsAt: 1798284000, status: 'allowed' },
+      seven_day: { utilization: 0.52, resetsAt: 1798448400, status: 'allowed' },
+    },
+  });
+  // Without the windows, only the top-level fields of the five-hour limit count.
+  claudeUsageLimitService.record({ status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1798284000 });
+  claudeUsageLimitService.record({ status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9, resetsAt: 1798448400 });
+  unsubscribe();
+  claudeUsageLimitService.record({ status: 'allowed' });
+
+  assert.deepEqual(reports, [
+    { fiveHourUsed: 0.02, fiveHourResetsAt: 1798284000000, weeklyUsed: 0.52, creditsCoverOverage: false },
+    { fiveHourUsed: 1, fiveHourResetsAt: 1798284000000, weeklyUsed: null, creditsCoverOverage: false },
+    { fiveHourUsed: null, fiveHourResetsAt: null, weeklyUsed: null, creditsCoverOverage: false },
+  ]);
+});

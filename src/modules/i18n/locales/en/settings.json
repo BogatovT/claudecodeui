@@ -108,7 +108,9 @@
         "skills": "Skills"
       },
       "insertTitle": "Insert {{command}} into the chat"
-    }
+    },
+    "usageLimitPause": "Pause before the 5-hour limit",
+    "usageLimitPauseDescription": "At 95% of the plan's 5-hour limit Claude is asked to reach a stopping point, at 98% the reply is interrupted. After the reset the work continues by itself, unless you wrote something meanwhile."
   },
   "terminalShortcuts": {
     "title": "Terminal Shortcuts",

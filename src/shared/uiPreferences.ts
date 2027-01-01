@@ -24,6 +24,12 @@ export type UiPreferences = {
    * server's idle-compaction module from the stored preference.
    */
   idleCompaction: boolean;
+  /**
+   * Lets the server stop Claude work shortly before the plan's five-hour limit
+   * and continue it after the reset. Read by the server's usage-limit-pause
+   * module from the stored preference.
+   */
+  usageLimitPause: boolean;
 };
 
 export type UiPreferenceKey = keyof UiPreferences;
@@ -41,6 +47,7 @@ const DEFAULTS: UiPreferences = {
   voiceEnabled: false,
   speakSessionNames: false,
   idleCompaction: true,
+  usageLimitPause: true,
 };
 
 const PREFERENCE_KEYS = Object.keys(DEFAULTS) as UiPreferenceKey[];

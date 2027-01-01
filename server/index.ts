@@ -50,6 +50,7 @@ import {
     scheduledMessagesRoutes,
 } from './modules/scheduled-messages/index.js';
 import { closeIdleCompaction, initializeIdleCompaction } from './modules/idle-compaction/index.js';
+import { closeUsageLimitPause, initializeUsageLimitPause } from './modules/usage-limit-pause/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
@@ -444,6 +445,9 @@ async function startServer() {
 
             // Start watching the projects folder for changes
             await initializeSessionsWatcher();
+            // Pauses Claude work shortly before the five-hour limit. Before the
+            // dispatcher: a queued message waits for the paused work.
+            initializeUsageLimitPause(providerRuntimeService);
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
@@ -463,6 +467,7 @@ async function startServer() {
         const shutdownRuntimeServices = async () => {
             // First, so no idle timer starts a /compact while the rest shuts down.
             closeIdleCompaction();
+            closeUsageLimitPause();
             keepAwakeService.shutdown();
             try {
                 await browserUseService.stopAllSessions();

@@ -2721,3 +2721,12 @@ test('a photo sent by path comes back from the history as a file with that path'
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a request the usage limit refused is told from a reply about a limit', () => {
+  const text = "You've hit your 5-hour limit · resets 3pm (Europe/Berlin)";
+  const row = (fields: Record<string, unknown>, model: string) => new ClaudeSessionsProvider().normalizeMessage({
+    uuid: 'limit', type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'text', text }] }, ...fields,
+  }, 'session-1')[0];
+  assert.equal(row({ error: 'rate_limit' }, '<synthetic>').isUsageLimitError, true);
+  assert.equal(row({}, 'claude-opus-5').isUsageLimitError, undefined);
+});

@@ -1,5 +1,6 @@
 import {
   Brain,
+  CirclePause,
   Eye,
   Languages,
   Mic,
@@ -55,6 +56,14 @@ const SESSION_TOGGLES: PreferenceToggleItem[] = [
     key: 'idleCompaction',
     labelKey: 'quickSettings.idleCompaction',
     icon: Shrink,
+  },
+];
+
+const USAGE_LIMIT_TOGGLES: PreferenceToggleItem[] = [
+  {
+    key: 'usageLimitPause',
+    labelKey: 'quickSettings.usageLimitPause',
+    icon: CirclePause,
   },
 ];
 
@@ -119,6 +128,10 @@ export default function QuickSettingsContent({
         {renderToggleRows(SESSION_TOGGLES)}
         <p className="ml-3 text-xs text-muted-foreground">
           {t('quickSettings.idleCompactionDescription')}
+        </p>
+        {renderToggleRows(USAGE_LIMIT_TOGGLES)}
+        <p className="ml-3 text-xs text-muted-foreground">
+          {t('quickSettings.usageLimitPauseDescription')}
         </p>
       </QuickSettingsSection>
     </div>
