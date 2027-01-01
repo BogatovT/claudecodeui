@@ -147,7 +147,7 @@ type SubmitOptions = {
     /** The echo of a failed attempt that this send takes the place of. */
     replacesEcho?: string;
     /** The unconfirmed send this one makes again, to be recognised if that one had arrived. */
-    repeats?: string;
+    repeats?: { echoId: string; firstSentAt: string };
   };
   /**
    * The send menu already answered the background-work question before
@@ -1585,7 +1585,8 @@ export function useChatComposerState({
         // broadcasts a moment later cuts the turns being replaced without
         // taking the message the user just sent with them.
         ...(replaceAnchorId ? { replacesAnchorId: replaceAnchorId } : {}),
-        echoId: resend?.repeats ?? createUuid(),
+        echoId: resend?.repeats?.echoId ?? createUuid(),
+        firstSentAt: resend?.repeats?.firstSentAt,
         ...(resend?.standsInTranscript ? { isRetry: true } : {}),
       };
 
@@ -2147,7 +2148,9 @@ export function useChatComposerState({
           onlyIfLast: Boolean(anchorId) || message.isRetry === true,
           standsInTranscript: !isUnsavedEcho || message.isRetry === true,
           replacesEcho: isUnsavedEcho ? message.echoId : undefined,
-          repeats: isUnsavedEcho && message.isUnconfirmed ? message.echoId : undefined,
+          repeats: message.echoId && isUnsavedEcho && message.isUnconfirmed
+            ? { echoId: message.echoId, firstSentAt: message.firstSentAt ?? new Date(message.timestamp).toISOString() }
+            : undefined,
         },
       },
     );
