@@ -181,7 +181,8 @@ function refusePrompt(
   if (requestId) {
     receivedPromptsDb.recordRefusal(String(userId ?? ''), requestId, { code, error, sessionId: sessionId ?? null });
   }
-  sendProtocolError(ws, code, error, sessionId);
+  // Names the prompt, so the client can tell which of its bubbles it is about.
+  sendProtocolError(ws, code, error, sessionId, requestId ? { clientRequestId: requestId } : {});
 }
 
 /**
@@ -330,6 +331,16 @@ function describeMissingWorkingDirectory(workingDirectory: unknown): string | nu
 }
 
 /**
+ * The number of the usage-limit continuation this turn is, 0 when it is none.
+ * Only the scheduler sends one, with no browser attached; the same option from
+ * a browser means nothing.
+ */
+function readContinuation(ws: WebSocket | null, options: AnyRecord): number {
+  const attempt = ws ? null : (options.usageLimitPause as AnyRecord | null | undefined)?.attempt;
+  return typeof attempt === 'number' && Number.isInteger(attempt) && attempt > 0 ? attempt : 0;
+}
+
+/**
  * Registers the run and hands the turn to the provider runtime.
  *
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
@@ -437,7 +448,7 @@ async function dispatchRun(
     if (run.status !== 'running') {
       return { started: true, error: 'The run was stopped before it started.' };
     }
-    chatRunRegistry.markStarted(run);
+    chatRunRegistry.markStarted(run, readContinuation(ws, clientOptions));
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
@@ -809,6 +820,8 @@ async function handleChatSteer(
     return;
   }
 
+  chatRunRegistry.markSteered(sessionId);
+
   // Tells the sender the message is on its way into the turn. From here it is
   // the run's: the echo when Claude reads it, or the run ending without it.
   sendJson(ws, {
@@ -1113,7 +1126,7 @@ function confirmSendReceived(ws: WebSocket, userId: string | number | null, data
   // shortcut: an edit still being checked when it comes again has no refusal yet, and one that follows goes to the first socket only.
   const refusal = isNew ? null : receivedPromptsDb.getRefusal(sender, clientRequestId);
   if (refusal) {
-    sendProtocolError(ws, refusal.code, refusal.error, refusal.sessionId ?? undefined);
+    sendProtocolError(ws, refusal.code, refusal.error, refusal.sessionId ?? undefined, { clientRequestId });
   }
   return isNew;
 }
