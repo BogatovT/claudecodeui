@@ -377,6 +377,14 @@ export default function ChatComposer({
 
       {notice}
 
+      {visiblePromptSuggestion && (
+        <PromptSuggestionChip
+          suggestion={visiblePromptSuggestion}
+          onUse={onUsePromptSuggestion}
+          onDismiss={onDismissPromptSuggestion}
+        />
+      )}
+
       {!hasPendingPermissions && (
         // Keep the tabs below follow-up cards and outside the scrollable transcript.
         <div className="pointer-events-none relative z-10 translate-y-px bg-transparent">
@@ -391,27 +399,6 @@ export default function ChatComposer({
       {hasQuestionPanel && (
         <div className="mx-auto flex chat-content-width justify-end">
           <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
-        </div>
-      )}
-
-      {visiblePromptSuggestion && (
-        <PromptSuggestionChip
-          suggestion={visiblePromptSuggestion}
-          onUse={onUsePromptSuggestion}
-          onDismiss={onDismissPromptSuggestion}
-        />
-      )}
-
-      {!hasPendingPermissions && (
-        // Keep the tabs in flow below the chip while the suggested prompt is visible.
-        // Otherwise inset the floating tabs to match the composer's horizontal padding.
-        <div className={[
-          'pointer-events-none z-10 translate-y-px bg-transparent',
-          visiblePromptSuggestion ? 'relative' : 'absolute inset-x-2 bottom-full sm:inset-x-4',
-        ].join(' ')}>
-          <div className="chat-content-width mx-auto">
-            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
-          </div>
         </div>
       )}
 
