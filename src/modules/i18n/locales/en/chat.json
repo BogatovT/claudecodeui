@@ -423,7 +423,8 @@
     },
     "providers": {
       "assistant": "Assistant"
-    }
+    },
+    "runningInCli": "Running in the Claude CLI"
   },
   "projectSelection": {
     "startChatWithProvider": "Select a project to start chatting with {{provider}}"
@@ -481,7 +482,14 @@
     "dismiss": "Dismiss failure notice",
     "limitPause": "Paused before the 5-hour limit",
     "limitPauseNote": "Continues automatically at {{when}}",
-    "limitPauseCancel": "Do not continue automatically"
+    "limitPauseCancel": "Do not continue automatically",
+    "edit": "Edit scheduled message",
+    "editText": "Message text",
+    "editTime": "Time to send",
+    "editSave": "Save",
+    "editCancel": "Cancel",
+    "editFailed": "Not saved: the message may have been sent already.",
+    "saveFailed": "The message could not be scheduled. It is still in the input."
   },
   "misc": {
     "copyToClipboard": "Copy to clipboard",
@@ -573,5 +581,10 @@
     "thanks": "Thanks for the star!",
     "failed": "That didn't go through. You can still star it on GitHub.",
     "close": "Close"
+  },
+  "catchUp": {
+    "reconnecting": "Connecting to the server…",
+    "updating": "Updating the chat…",
+    "updated": "Up to date"
   }
 }

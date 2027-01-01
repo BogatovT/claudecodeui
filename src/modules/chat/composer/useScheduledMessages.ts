@@ -115,5 +115,21 @@ export function useScheduledMessages(
     await refresh();
   }, [refresh]);
 
-  return { scheduledMessages, schedule, cancel, refresh };
+  const update = useCallback(async (id: string, input: { content: string; scheduledFor: Date }) => {
+    let isSaved = false;
+    try {
+      const response = await api.scheduledMessages.update(id, {
+        content: input.content,
+        scheduledFor: input.scheduledFor.toISOString(),
+      });
+      isSaved = response.ok;
+    } catch (error) {
+      console.error('Failed to change scheduled message:', error);
+    }
+    // Also after a refusal: the message has most likely just been sent.
+    await refresh();
+    return isSaved;
+  }, [refresh]);
+
+  return { scheduledMessages, schedule, update, cancel, refresh };
 }

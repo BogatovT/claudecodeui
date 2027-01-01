@@ -110,6 +110,46 @@ export function cancelPendingPauses(sessionId: string): void {
   }
 }
 
+function hasAttachments(options: unknown): boolean {
+  const attachments = (options as { attachments?: unknown } | null | undefined)?.attachments;
+  return Array.isArray(attachments) && attachments.length > 0;
+}
+
+/** The text and the instant of a message, checked the same way when it is scheduled and when it is changed. */
+function readMessage(
+  input: { content: string; scheduledFor: string },
+  mayBeEmpty: boolean,
+): { content: string; scheduledFor: Date } {
+  const content = input.content.trim();
+  if (!content && !mayBeEmpty) {
+    throw new AppError('A scheduled message needs some text or an attachment.', {
+      code: 'CONTENT_REQUIRED',
+      statusCode: 400,
+    });
+  }
+  if (content.length > MAX_CONTENT_LENGTH) {
+    throw new AppError('That message is too long to schedule.', {
+      code: 'CONTENT_TOO_LONG',
+      statusCode: 400,
+    });
+  }
+
+  const scheduledFor = new Date(input.scheduledFor);
+  if (Number.isNaN(scheduledFor.getTime())) {
+    throw new AppError('scheduledFor must be an ISO timestamp.', {
+      code: 'INVALID_SCHEDULE_TIME',
+      statusCode: 400,
+    });
+  }
+  if (scheduledFor.getTime() - Date.now() > MAX_SCHEDULE_AHEAD_MS) {
+    throw new AppError('That is too far in the future to schedule.', {
+      code: 'SCHEDULE_TOO_FAR_AHEAD',
+      statusCode: 400,
+    });
+  }
+  return { content, scheduledFor };
+}
+
 export const scheduledMessagesService = {
   /**
    * Records a message to send to a session later.
@@ -125,33 +165,7 @@ export const scheduledMessagesService = {
     options?: unknown;
     scheduledFor: string;
   }): ScheduledMessage {
-    const content = input.content.trim();
-    if (!content) {
-      throw new AppError('A scheduled message needs some text.', {
-        code: 'CONTENT_REQUIRED',
-        statusCode: 400,
-      });
-    }
-    if (content.length > MAX_CONTENT_LENGTH) {
-      throw new AppError('That message is too long to schedule.', {
-        code: 'CONTENT_TOO_LONG',
-        statusCode: 400,
-      });
-    }
-
-    const scheduledFor = new Date(input.scheduledFor);
-    if (Number.isNaN(scheduledFor.getTime())) {
-      throw new AppError('scheduledFor must be an ISO timestamp.', {
-        code: 'INVALID_SCHEDULE_TIME',
-        statusCode: 400,
-      });
-    }
-    if (scheduledFor.getTime() - Date.now() > MAX_SCHEDULE_AHEAD_MS) {
-      throw new AppError('That is too far in the future to schedule.', {
-        code: 'SCHEDULE_TOO_FAR_AHEAD',
-        statusCode: 400,
-      });
-    }
+    const { content, scheduledFor } = readMessage(input, hasAttachments(input.options));
 
     if (!sessionsDb.getSessionById(input.sessionId)) {
       throw new AppError(`Session "${input.sessionId}" was not found.`, {
@@ -177,6 +191,27 @@ export const scheduledMessagesService = {
 
   listPending(userId: number): ScheduledMessage[] {
     return scheduledMessagesDb.listPendingForUser(userId).map(toScheduledMessage);
+  },
+
+  /**
+   * Changes the text and the time of a message that has not gone yet; its
+   * attachments and the settings it goes out with stay.
+   */
+  reschedule(userId: number, id: string, input: { content: string; scheduledFor: string }): ScheduledMessage {
+    const current = scheduledMessagesDb.getForUser(userId, id);
+    const changed = current && scheduledMessagesDb.reschedule(
+      userId,
+      id,
+      readMessage(input, hasAttachments(readOptions(current.options))),
+    );
+    if (!changed) {
+      throw new AppError('That message has already been sent or cancelled.', {
+        code: 'SCHEDULED_MESSAGE_NOT_PENDING',
+        statusCode: 409,
+      });
+    }
+    announceScheduledMessagesChanged(changed.session_id);
+    return toScheduledMessage(changed);
   },
 
   /** Cancels a pending message, or dismisses a failed one. */

@@ -36,6 +36,8 @@ const SEARCH_SCROLL_RETRY_DELAY_MS = 150;
  * are rounded, so "at the bottom" is never an exact zero.
  */
 const BOTTOM_REST_TOLERANCE_PX = 2;
+/** A pane that scrolls by less than this is all "near the top", where the next load waits for a scroll away from it. */
+const SCROLLABLE_ENOUGH_PX = 150;
 
 /**
  * Finds the rendered row for a resolved search target.
@@ -680,6 +682,25 @@ export function useChatSessionState({
       if (didLoad) topLoadLockRef.current = true;
     }
   }, [hasMoreMessages, isActive, isNearBottom, loadOlderMessages]);
+
+  // The newest page can be shorter than the pane: a page of tool calls folds
+  // into a few rows. Nothing scrolls then, so the scroll that loads the older
+  // messages can never happen, and they are loaded here until something does.
+  const loadOlderMessagesRef = useRef(loadOlderMessages);
+  useEffect(() => {
+    loadOlderMessagesRef.current = loadOlderMessages;
+  }, [loadOlderMessages]);
+  useEffect(() => {
+    if (!isActive || isLoadingSessionMessages || !hasMoreMessages || chatMessages.length === 0) return undefined;
+    // Once the rows are laid out, and the scroll to the bottom has begun.
+    const timer = setTimeout(() => {
+      const container = scrollContainerRef.current;
+      if (!container?.clientHeight || searchScrollActiveRef.current) return;
+      if (container.scrollHeight - container.clientHeight > SCROLLABLE_ENOUGH_PX) return;
+      void loadOlderMessagesRef.current(container);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [chatMessages.length, hasMoreMessages, isActive, isLoadingSessionMessages, selectedSession?.id]);
 
   const wasChatActiveRef = useRef(isActive);
   useLayoutEffect(() => {

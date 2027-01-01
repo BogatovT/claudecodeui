@@ -852,3 +852,37 @@ test('a session\'s next due message stays pending while its earlier send is goin
     assert.equal(await dispatchDueScheduledMessages(runtime), 0);
   });
 });
+
+test('a scheduled message can be changed until it goes, keeping its attachments and settings', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const inAnHour = new Date(Date.now() + 3_600_000).toISOString();
+    const options = { model: 'opus', attachments: [{ path: '/assets/a.png' }] };
+    // Attachments alone are a message too.
+    const { id } = scheduledMessagesService.schedule({ userId, sessionId: SESSION_ID, content: '', options, scheduledFor: inAnHour });
+
+    const changed = scheduledMessagesService.reschedule(userId, id, { content: ' with a caption ', scheduledFor: new Date(Date.now() - 1_000).toISOString() });
+    assert.deepEqual([changed.content, changed.options], ['with a caption', options]);
+    assert.throws(() => scheduledMessagesService.reschedule(userId + 1, id, { content: 'not mine', scheduledFor: inAnHour }), /already been sent or cancelled/);
+    assert.throws(() => scheduledMessagesService.reschedule(userId, id, { content: 'x', scheduledFor: 'tomorrow' }), /ISO timestamp/);
+
+    const runs: RunCall[] = [];
+    await dispatchDueScheduledMessages(createRuntime(runs) as never);
+    assert.equal(runs[0]?.command, 'with a caption');
+    assert.throws(() => scheduledMessagesService.reschedule(userId, id, { content: 'too late', scheduledFor: inAnHour }), /already been sent or cancelled/);
+  });
+});
+
+test('a failed message goes out again once it is rescheduled', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const past = new Date(Date.now() - 1_000).toISOString();
+    const { id } = scheduledMessagesService.schedule({ userId, sessionId: SESSION_ID, content: 'try', scheduledFor: past });
+    await dispatchDueScheduledMessages(createRuntime([], 'throw') as never);
+    assert.equal(scheduledMessagesDb.getForUser(userId, id)?.status, 'failed');
+
+    const again = scheduledMessagesService.reschedule(userId, id, { content: 'try again', scheduledFor: past });
+    assert.deepEqual([again.status, again.failureReason], ['pending', null]);
+    const runs: RunCall[] = [];
+    await dispatchDueScheduledMessages(createRuntime(runs) as never);
+    assert.equal(runs[0]?.command, 'try again');
+  });
+});

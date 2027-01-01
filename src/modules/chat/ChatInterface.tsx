@@ -22,6 +22,8 @@ import type {
 } from '@/shared/types';
 import { isLastUserRequest } from '@/modules/chat/utils/retryRequest';
 import { appendQuoteToDraft, buildQuoteBlock, setPendingQuoteJump } from '@/modules/chat/utils/quoteReply';
+import { useChatCatchUp } from '@/modules/chat/hooks/useChatCatchUp';
+import ChatCatchUpNotice from '@/modules/chat/transcript/ChatCatchUpNotice';
 import { useChatFontFamily } from '@/modules/chat/hooks/useChatFontFamily';
 import { useForkFromMessage } from '@/modules/chat/hooks/useForkFromMessage';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
@@ -87,7 +89,8 @@ function ChatInterface({
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe, isConnected, waitForPromptReceipts } = useWebSocket();
+  const { subscribe, isConnected, connectionStatus, waitForPromptReceipts } = useWebSocket();
+  const { status: catchUpStatus, trackRead: trackCatchUpRead } = useChatCatchUp(connectionStatus === 'disconnected');
   useChatFontFamily();
   const { t } = useTranslation('chat');
   const processingSessions = useProcessingSessions();
@@ -366,7 +369,7 @@ function ChatInterface({
   // missed live events, and re-attaches a still-running stream to this socket.
   const handleWebSocketReconnect = useCallback(async () => {
     if (!selectedProject || !selectedSession) return;
-    await requestLatestMessages(selectedSession.id, isActive);
+    await trackCatchUpRead(() => requestLatestMessages(selectedSession.id, isActive));
     statusCheckSentAtRef.current.set(selectedSession.id, Date.now());
     sendMessage({
       type: 'chat.subscribe',
@@ -376,7 +379,7 @@ function ChatInterface({
         runId: lastRunIdRef.current.get(selectedSession.id),
       }],
     });
-  }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage]);
+  }, [isActive, requestLatestMessages, selectedProject, selectedSession, sendMessage, trackCatchUpRead]);
 
   useChatRealtimeHandlers({
     isActive,
@@ -546,7 +549,7 @@ function ChatInterface({
 
   const boundScheduleSessionId = selectedSession?.id || currentSessionId || null;
   const scheduledSessionId = routeSessionId && routeSessionId !== boundScheduleSessionId ? null : boundScheduleSessionId;
-  const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
+  const { scheduledMessages, schedule: scheduleMessage, update: updateScheduledMessage, cancel: cancelScheduledMessage } =
     useScheduledMessages(scheduledSessionId, subscribe);
 
   /**
@@ -555,12 +558,16 @@ function ChatInterface({
    */
   const handleScheduleMessage = useCallback(async (scheduledFor: Date) => {
     if (!scheduledSessionId || (routeSessionId && routeSessionId !== scheduledSessionId)) return;
-    await submitDraftAction(async (content) => Boolean(await scheduleMessage({
-      content,
-      scheduledFor,
-      options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },
-    })));
-  }, [currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction]);
+    await submitDraftAction(async (content, attachments) => {
+      const isScheduled = await scheduleMessage({
+        content,
+        scheduledFor,
+        options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode, attachments },
+      });
+      if (!isScheduled) addMessage({ type: 'error', content: t('schedule.saveFailed'), timestamp: Date.now() });
+      return isScheduled;
+    });
+  }, [addMessage, currentProviderEffort, currentProviderModel, permissionMode, routeSessionId, scheduledSessionId, scheduleMessage, submitDraftAction, t]);
 
   const permissionContextValue = useMemo(() => ({
     pendingPermissionRequests,
@@ -698,6 +705,7 @@ function ChatInterface({
         </MarkdownWorkspaceContext.Provider>
 
         <div className="relative flex-shrink-0">
+          {selectedSession && <ChatCatchUpNotice status={catchUpStatus} />}
           {isUserScrolledUp && chatMessages.length > 0 && (
             <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
               <button
@@ -747,6 +755,7 @@ function ChatInterface({
           scheduledMessages={scheduledMessages}
           onScheduleMessage={handleScheduleMessage}
           onCancelScheduledMessage={cancelScheduledMessage}
+          onUpdateScheduledMessage={updateScheduledMessage}
           slashCommandsCount={slashCommandsCount}
           onToggleCommandMenu={handleToggleCommandMenu}
           hasInput={Boolean(input.trim())}

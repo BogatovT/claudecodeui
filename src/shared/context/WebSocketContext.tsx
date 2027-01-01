@@ -28,6 +28,16 @@ const PROMPT_RECEIPT_TIMEOUT_MS = 10_000;
 /** Deliveries tried over an open socket before a prompt is given up on. */
 const MAX_PROMPT_DELIVERIES = 4;
 
+/**
+ * A phone freezes a page in the background, and the connection rarely outlives
+ * that, though its socket can go on reading as open. The page notices by a beat
+ * that did not come: one missing for this long means it was frozen.
+ */
+const AWAKE_BEAT_MS = 5_000;
+const FROZEN_AFTER_MS = 20_000;
+/** Hidden for this long, the connection is not trusted either way. */
+const AWAY_TOO_LONG_MS = 60_000;
+
 /** A prompt the server has not confirmed yet. */
 type PendingPrompt = {
   frame: Record<string, unknown>;
@@ -252,6 +262,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
 
         // Attempt to reconnect after 3 seconds
         reconnectTimeoutRef.current = setTimeout(() => {
+          reconnectTimeoutRef.current = null;
           if (unmountedRef.current) return; // Prevent reconnection if unmounted
           connect();
         }, 3000);
@@ -308,6 +319,46 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       setConnectionStatus('connecting');
     };
   }, [connect, isAuthLoading, settlePrompt, user]); // reconnect after authentication or token refresh
+
+  // Back from the background, or online again: a new socket at once, instead of
+  // waiting for the old one to be found dead (or for the reconnect delay). What
+  // was missed meanwhile is read on `websocket_reconnected`.
+  useEffect(() => {
+    let lastBeatAt = Date.now();
+    let hiddenSince = document.hidden ? Date.now() : null;
+    const beat = setInterval(() => { lastBeatAt = Date.now(); }, AWAKE_BEAT_MS);
+
+    const renewConnection = () => {
+      if (wsRef.current) {
+        replaceSocketRef.current();
+      } else if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+        connect();
+      }
+    };
+    const handleVisibilityChange = () => {
+      const now = Date.now();
+      if (document.hidden) {
+        hiddenSince = now;
+        return;
+      }
+      const wasFrozen = now - lastBeatAt > FROZEN_AFTER_MS;
+      const wasAwayLong = hiddenSince !== null && now - hiddenSince > AWAY_TOO_LONG_MS;
+      hiddenSince = null;
+      lastBeatAt = now;
+      const isGone = !wsRef.current || wsRef.current.readyState > WebSocket.OPEN;
+      if (wasFrozen || wasAwayLong || isGone) renewConnection();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', renewConnection);
+    return () => {
+      clearInterval(beat);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', renewConnection);
+    };
+  }, [connect]);
 
   const sendMessage = useCallback((message: unknown) => {
     const socket = wsRef.current;

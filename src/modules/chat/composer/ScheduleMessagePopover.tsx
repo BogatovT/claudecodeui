@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Clock } from 'lucide-react';
 
 import { cn } from '@/shared/utils';
+import { readLocalDateTime, toLocalInputValue } from '@/modules/chat/utils/localDateTime';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import {
   ComposerMenuHeading,
@@ -19,23 +20,6 @@ type ScheduleMessagePopoverProps = {
 
 /** Offsets people actually mean when they say "later". */
 const QUICK_OFFSETS_MINUTES = [15, 60, 8 * 60, 24 * 60];
-
-/**
- * Turns the picker's `datetime-local` value into an absolute instant.
- *
- * That input carries no zone, and `new Date(value)` reads it in the browser's
- * — which is what the user meant, since they picked it off their own clock.
- * Converting here means the server stores one unambiguous instant, so the
- * schedule does not move if they are on another device when it fires.
- */
-function readLocalDateTime(value: string): Date | null {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-function toLocalInputValue(date: Date): string {
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
 
 /**
  * Rendered by chat's ChatComposer beside the send button so the message in the

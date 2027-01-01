@@ -165,6 +165,9 @@ const isClaudeCompact = (provider: LLMProvider, content: string): boolean => (
   provider === 'claude' && /^\/compact(?:\s|$)/.test(content.trim())
 );
 
+/** One array for every chat without attachments, so that it does not change between renders. */
+const NO_FILES: File[] = [];
+
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
 };
@@ -312,7 +315,6 @@ export function useChatComposerState({
     };
   });
   const input = inputState.value;
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   // Files the latest attach attempt refused. They never become attachments, so
   // the composer lists them in their own notice; without it a refused file just
   // vanishes from a multi-file pick.
@@ -360,6 +362,25 @@ export function useChatComposerState({
   const draftScope = routeSessionId ?? sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
+  // Attached files wait with their chat's draft, so they neither follow the
+  // user into another chat nor go out with a message written there. They are
+  // browser files: unlike the text they do not outlive the page.
+  const [filesByScope, setFilesByScope] = useState<ReadonlyMap<string | null, File[]>>(() => new Map());
+  const attachedFiles = filesByScope.get(draftScope) ?? NO_FILES;
+  const setAttachedFiles = useCallback((next: SetStateAction<File[]>, scope = draftScopeRef.current) => {
+    setFilesByScope((previous) => {
+      const current = previous.get(scope) ?? NO_FILES;
+      const files = typeof next === 'function' ? next(current) : next;
+      return files === current ? previous : new Map(previous).set(scope, files);
+    });
+  }, []);
+  // For files that went out: whichever chat is open by then, they leave the one they were attached in.
+  const removeAttachedFiles = useCallback((sent: File[]) => {
+    if (sent.length === 0) return;
+    setFilesByScope((previous) => new Map(
+      [...previous].map(([scope, files]) => [scope, files.filter((file) => !sent.includes(file))]),
+    ));
+  }, []);
   // Edits made while a submit is in progress are counted per draft scope.
   const inputRevisionRef = useRef(new Map<string | null, number>());
   const readInputRevision = useCallback((scope = draftScopeRef.current) => inputRevisionRef.current.get(scope) ?? 0, []);
@@ -402,11 +423,24 @@ export function useChatComposerState({
       value: typeof next === 'function' ? next(previous.value) : next,
     }));
   }, [readInputRevision]);
-  const submitDraftAction = useCallback(async (action: (text: string) => Promise<boolean>) => {
+  const submitDraftAction = useCallback(async (action: (text: string, uploadedAttachments: unknown[]) => Promise<boolean>) => {
     const scope = draftScopeRef.current;
     const revision = readInputRevision();
     const text = inputValueRef.current;
-    if (!text.trim() || !(await action(text.trim()))) return;
+    if (!text.trim() && attachedFiles.length === 0) return;
+    let uploadedAttachments: unknown[] = [];
+    if (attachedFiles.length > 0) {
+      try {
+        uploadedAttachments = await uploadAttachments(attachedFiles);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        console.error('File upload failed:', error);
+        addMessage({ type: 'error', content: `Failed to upload files: ${message}`, timestamp: new Date() });
+        return;
+      }
+    }
+    if (!(await action(text.trim(), uploadedAttachments))) return;
+    removeAttachedFiles(attachedFiles);
 
     if (draftScopeRef.current !== scope) {
       if (scope && readInputRevision(scope) === revision && readDraftText(scope) === text) writeDraftText(scope, '');
@@ -416,7 +450,7 @@ export function useChatComposerState({
       if (scope) writeDraftText(scope, '');
       setInput('');
     }
-  }, [readInputRevision, setInput]);
+  }, [addMessage, attachedFiles, readInputRevision, removeAttachedFiles, setInput, uploadAttachments]);
   const sessionKeyRef = useRef(sessionKey);
   sessionKeyRef.current = sessionKey;
 
@@ -430,7 +464,7 @@ export function useChatComposerState({
   // Claude's predicted next prompt for the viewed session (other providers
   // have none). Using it only fills the input; the user still sends it.
   const {
-    suggestion: promptSuggestion,
+    suggestion: latestSuggestion,
     dismiss: dismissPromptSuggestion,
   } = usePromptSuggestion(
     // While the route already names another session than the one the composer
@@ -438,16 +472,6 @@ export function useChatComposerState({
     routeSessionId && routeSessionId !== sessionKey ? null : sessionKey,
     provider === 'claude',
   );
-  const applyPromptSuggestion = useCallback(() => {
-    if (!promptSuggestion) return;
-    setInputFromHistory(promptSuggestion);
-    const textarea = textareaRef.current;
-    if (textarea) {
-      textarea.focus();
-      textarea.setSelectionRange(promptSuggestion.length, promptSuggestion.length);
-    }
-  }, [promptSuggestion, setInputFromHistory]);
-
   const { recordSentMessage, handleHistoryKeyDown } = useInputHistory({
     setInput: setInputFromHistory,
     textareaRef,
@@ -460,6 +484,20 @@ export function useChatComposerState({
     }
     return restoreQueuedDraft(sessionKey);
   });
+  // Claude offers one at the end of every turn, also of a turn that ended only
+  // to wait for background work and goes on by itself. The next prompt is asked
+  // for once nothing runs in the session and none is queued already.
+  const isSessionBusy = isLoading || Boolean(sessionKey && processingSessions?.has(sessionKey));
+  const promptSuggestion = isSessionBusy || queuedDraft ? null : latestSuggestion;
+  const applyPromptSuggestion = useCallback(() => {
+    if (!promptSuggestion) return;
+    setInputFromHistory(promptSuggestion);
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(promptSuggestion.length, promptSuggestion.length);
+    }
+  }, [promptSuggestion, setInputFromHistory]);
   // Which session the in-memory `queuedDraft` belongs to, so editing or
   // deleting the card clears that session's queued message. On a session
   // switch there is one commit where `sessionKey` already points at the new
@@ -1017,10 +1055,8 @@ export function useChatComposerState({
     }: { fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number } = {}) => {
       const queuedFromOpenComposer = fromComposer && draftScopeRef.current === submittedScope;
       let clearedSubmittedText = false;
-      // Attachments are not kept per chat: the queued ones leave even when another chat is
-      // open now, or a send from there would take them along.
       if (fromComposer) {
-        setAttachedFiles((files) => files.filter((file) => !durableDraft.attachments.includes(file)));
+        removeAttachedFiles(durableDraft.attachments);
       }
       if (queuedFromOpenComposer && readInputRevision(submittedScope) === submittedRevision
         && inputValueRef.current === durableDraft.content) {
@@ -1073,6 +1109,8 @@ export function useChatComposerState({
               : `Failed to queue message: ${message}`,
             timestamp: new Date(),
           });
+          // The message's files come back with it, to the chat they were taken from.
+          setAttachedFiles((files) => [...durableDraft.attachments, ...files], submittedScope);
           const withTypedSince = (typedSince: string) => (
             [durableDraft.content, typedSince].filter((part) => part.trim()).join('\n\n')
           );
@@ -1081,9 +1119,6 @@ export function useChatComposerState({
               ? withTypedSince(inputValueRef.current) : inputValueRef.current;
             setInput(restored);
             inputValueRef.current = restored;
-            // The message's files come back with it, also after a switch away and back
-            // and for a refused steer: all were taken from this composer.
-            setAttachedFiles((files) => [...durableDraft.attachments, ...files]);
             if (draftScopeRef.current) {
               writeDraftText(draftScopeRef.current, restored);
             }
@@ -1153,8 +1188,7 @@ export function useChatComposerState({
         options: { attachments: message.uploadedAttachments },
       });
       recordSentMessage(message.content, steerSessionKey);
-      // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
-      setAttachedFiles((files) => files.filter((file) => !message.attachments.includes(file)));
+      removeAttachedFiles(message.attachments);
 
       if (draftScopeRef.current === submittedScope && readInputRevision(submittedScope) === submittedRevision
         && inputValueRef.current === message.content) {
@@ -1238,7 +1272,7 @@ export function useChatComposerState({
       .join('\n\n');
     setInput(restored);
     inputValueRef.current = restored;
-    setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current]);
+    setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current], sessionKey);
     writeDraftText(sessionKey, restored);
   }, [isLoading, sessionKey, setInput, updatePendingSteers]);
 
@@ -1599,8 +1633,7 @@ export function useChatComposerState({
       // navigated to. Queued drafts were recorded when they were queued; the
       // consecutive-duplicate check keeps this second call a no-op.
       recordSentMessage(currentInput, targetSessionId);
-      // Attachments are not kept per chat, so only the ones just sent go.
-      setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
+      removeAttachedFiles(currentAttachments);
       // A brand-new chat moves from its project scope to its allocated session id meanwhile.
       const stillOpen = draftScopeRef.current === submittedScope || draftScopeRef.current === targetSessionId;
       if (!stillOpen) {

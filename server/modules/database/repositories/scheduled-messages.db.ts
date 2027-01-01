@@ -162,6 +162,30 @@ export const scheduledMessagesDb = {
   },
 
   /**
+   * Changes the text and the time of a message that has not gone yet. One that
+   * failed is scheduled again with them. Returns null when it was sent or
+   * cancelled meanwhile (or is not this user's).
+   */
+  reschedule(userId: number, id: string, input: { content: string; scheduledFor: Date }): ScheduledMessageRow | null {
+    const row = getConnection()
+      .prepare(
+        `UPDATE scheduled_messages
+         SET content = ?, scheduled_for = ?, status = 'pending', failure_reason = NULL, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND user_id = ? AND status IN ('pending', 'failed')
+         RETURNING ${COLUMNS}`
+      )
+      .get(input.content, input.scheduledFor.toISOString(), id, userId) as ScheduledMessageRow | undefined;
+
+    return row ?? null;
+  },
+
+  getForUser(userId: number, id: string): ScheduledMessageRow | null {
+    return (getConnection()
+      .prepare(`SELECT ${COLUMNS} FROM scheduled_messages WHERE id = ? AND user_id = ?`)
+      .get(id, userId) as ScheduledMessageRow | undefined) ?? null;
+  },
+
+  /**
    * Cancels a pending message, or dismisses a failed one so its banner goes
    * away. Returns the session it belonged to, so that session's banner can be
    * refreshed everywhere it is open, or null when it had already fired

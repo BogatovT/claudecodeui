@@ -277,6 +277,15 @@ function ChatMessagesPane({
                   <span className="text-xs">{t('session.messages.scrollToLoad')}</span>
                 </span>
               )}
+              {/* The overlay that offers this fades after a moment; the offer stays here. */}
+              <button
+                type="button"
+                className="ml-2 text-xs text-blue-600 underline hover:text-blue-700 disabled:opacity-50 dark:text-blue-400 dark:hover:text-blue-300"
+                onClick={loadAllMessages}
+                disabled={isLoadingAllMessages}
+              >
+                {t('session.messages.loadAll')}
+              </button>
             </div>
           )}
 

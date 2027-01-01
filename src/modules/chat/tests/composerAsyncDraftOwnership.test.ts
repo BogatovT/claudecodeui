@@ -115,3 +115,30 @@ for (const switchRoute of [false, true]) {
     if (switchRoute) assert.equal(readDraftText('A'), '');
   });
 }
+
+test('attached files stay with the chat they were attached in', async () => {
+  const { view } = renderComposer();
+  const file = new File(['a'], 'a.png', { type: 'image/png' });
+  await act(async () => { view.result.current.setAttachedFiles([file]); });
+  await act(async () => { view.rerender({ route: 'B' }); });
+  assert.deepEqual(view.result.current.attachedFiles, []);
+  await act(async () => { view.rerender({ route: 'A' }); });
+  assert.deepEqual(view.result.current.attachedFiles, [file]);
+});
+
+test('a message put off for later takes its files along, and they leave the composer', async () => {
+  fetchMock.mockImplementation(async (url: RequestInfo | URL) => String(url) === '/api/assets/files'
+    ? json({ attachments: [{ path: '/assets/a.png', mimeType: 'image/png' }] }) : json([]));
+  const { view } = renderComposer();
+  await act(async () => { view.result.current.setAttachedFiles([new File(['a'], 'a.png', { type: 'image/png' })]); });
+  const schedule = vi.fn(async (_text: string, _attachments: unknown[]) => false);
+
+  // Not accepted: everything stays.
+  await act(async () => { await view.result.current.submitDraftAction(schedule); });
+  assert.equal(view.result.current.attachedFiles.length, 1);
+
+  schedule.mockResolvedValue(true);
+  await act(async () => { await view.result.current.submitDraftAction(schedule); });
+  assert.deepEqual(schedule.mock.calls.at(-1), ['', [{ path: '/assets/a.png', mimeType: 'image/png' }]]);
+  assert.deepEqual(view.result.current.attachedFiles, []);
+});

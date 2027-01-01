@@ -229,3 +229,42 @@ test('other frames are still dropped while disconnected', () => {
 
   assert.deepEqual(latest().sent, []);
 });
+
+/** Hides the page for a while. A frozen page's timers stand still, only the clock goes on. */
+const putAway = (milliseconds: number, isFrozen: boolean) => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  if (isFrozen) vi.setSystemTime(Date.now() + milliseconds);
+  else wait(milliseconds);
+  hidden.mockReturnValue(false);
+  run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+};
+
+test('a page that was frozen in the background gets a new connection at once, though the old one reads as open', () => {
+  render(tree());
+  run(() => latest().opens());
+  putAway(30_000, true);
+  assert.equal(FakeWebSocket.instances.length, 2);
+  run(() => latest().opens());
+  assert.ok(events.some((event) => event.kind === 'websocket_reconnected'));
+});
+
+test('a short look at another app keeps the connection, a long one renews it', () => {
+  render(tree());
+  run(() => latest().opens());
+  putAway(10_000, false);
+  assert.equal(FakeWebSocket.instances.length, 1);
+  putAway(90_000, false);
+  assert.equal(FakeWebSocket.instances.length, 2);
+});
+
+test('coming back does not wait out the reconnect delay', () => {
+  render(tree());
+  run(() => latest().opens());
+  run(() => latest().drops());
+  putAway(100, true);
+  assert.equal(FakeWebSocket.instances.length, 2);
+  // And the delayed attempt does not open one more.
+  wait(5_000);
+  assert.equal(FakeWebSocket.instances.length, 2);
+});

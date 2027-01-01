@@ -9,7 +9,9 @@
     "copied": "Сообщение скопировано",
     "selectFormat": "Выбрать формат копирования",
     "copyAsMarkdown": "Копировать как Markdown",
-    "copyAsText": "Копировать как текст"
+    "copyAsText": "Копировать как текст",
+    "markdownShort": "MD",
+    "textShort": "TXT"
   },
   "messageTypes": {
     "user": "П",
@@ -18,7 +20,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "antigravity": "Antigravity"
+    "antigravity": "Antigravity",
+    "opencode": "OpenCode"
   },
   "tools": {
     "settings": "Настройки инструмента",
@@ -103,7 +106,9 @@
     "needsInput": "{{agent}} ждёт вашего ответа",
     "dismiss": "Отклонить",
     "alwaysAllow": "Всегда разрешать",
-    "alwaysAllowCovers": "«Всегда разрешать» распространяется на"
+    "alwaysAllowCovers": "«Всегда разрешать» распространяется на",
+    "denyReason": "Что {{agent}} нужно сделать вместо этого (необязательно)",
+    "theAgent": "агенту"
   },
   "permissions": {
     "grant": "Предоставить разрешение для {{tool}}",
@@ -218,6 +223,15 @@
       "label": "Загрузка вложений",
       "progress": "Загрузка файлов: {{sent}} из {{total}} МБ · {{percent}}%",
       "processing": "Файлы отправлены, сервер сохраняет их…"
+    },
+    "attachmentRejected": {
+      "title_one": "Не удалось прикрепить {{count}} файл",
+      "title_few": "Не удалось прикрепить {{count}} файла",
+      "title_many": "Не удалось прикрепить {{count}} файлов",
+      "title_other": "Не удалось прикрепить {{count}} файла",
+      "tooLarge": "больше {{maxSize}} МБ",
+      "tooMany": "сверх предела в {{maxCount}} файлов",
+      "dismiss": "Скрыть"
     }
   },
   "providerSelection": {
@@ -235,10 +249,19 @@
       "cursor": "Готов использовать Cursor с {{model}}. Начните вводить сообщение ниже.",
       "codex": "Готов использовать Codex с {{model}}. Начните вводить сообщение ниже.",
       "antigravity": "Готов использовать Antigravity с {{model}}. Начните вводить сообщение ниже.",
-      "default": "Выберите провайдера выше для начала"
+      "default": "Выберите провайдера выше для начала",
+      "opencode": "OpenCode готов к работе с {{model}}. Введите сообщение ниже."
     },
     "pressToSearch": "Нажмите <kbd>{{shortcut}}</kbd>, чтобы искать сессии, файлы и коммиты",
-    "chooseModelDescriptionCustomOnly": "Для {{providers, list}} показаны только ваши модели"
+    "chooseModelDescriptionCustomOnly": "Для {{providers, list}} показаны только ваши модели",
+    "chooseModel": "Выберите модель",
+    "chooseModelDescription": "Встроенные и свои модели в одном списке",
+    "addModel": "Добавить модель",
+    "searchModels": "Поиск моделей...",
+    "manageModels": "Управление моделями",
+    "noModelsFound": "Модели не найдены.",
+    "loadingModels": "Загрузка моделей…",
+    "clickToChange": "Нажмите, чтобы сменить модель"
   },
   "session": {
     "continue": {
@@ -316,6 +339,23 @@
     },
     "providers": {
       "assistant": "Ассистент"
+    },
+    "backgroundWork": "Фоновая работа",
+    "runningInCli": "Claude работает",
+    "backgroundTask": {
+      "workflow": "Сценарий {{name}}",
+      "agent": "Агент {{description}}",
+      "command": "Команда {{description}}",
+      "count": "Задач: {{count}}",
+      "prompt": {
+        "title": "В этом чате ещё идёт фоновая работа",
+        "descriptionRetry": "Повторная отправка начнёт новый ответ и остановит эту работу. Всё, о чём она ещё не сообщила, пропадёт.",
+        "description": "Новое сообщение начнёт новый ответ и остановит эту работу. Всё, о чём она ещё не сообщила, пропадёт. Чтобы отправить сообщение после её окончания, поставьте его в очередь.",
+        "cancel": "Отмена",
+        "queue": "В очередь",
+        "sendAnyway": "Всё равно отправить",
+        "sideQuestion": "Попутный вопрос"
+      }
     }
   },
   "projectSelection": {
@@ -347,6 +387,20 @@
       "title": "Замена предыдущего сообщения",
       "filesNotReverted": "уже изменённые файлы не возвращаются",
       "cancel": "Отмена"
+    },
+    "reasoning": "Рассуждение",
+    "model": "Модель",
+    "effortDefault": "По умолчанию",
+    "loadingModels": "Загрузка моделей…",
+    "modelMenu": "Выбрать модель и уровень рассуждения",
+    "commands": {
+      "help": "Показать справку по Claude Code",
+      "models": "Показать модели текущего провайдера",
+      "clear": "Очистить контекст этого чата, сохранив историю",
+      "cost": "Показать расход токенов",
+      "memory": "Открыть файл памяти CLAUDE.md",
+      "config": "Открыть настройки",
+      "status": "Показать состояние системы и версию"
     }
   },
   "export": {
@@ -364,7 +418,8 @@
     "json": {
       "label": "JSON (.json)",
       "description": "Все сообщения без форматирования, для инструментов."
-    }
+    },
+    "includeSideQuestions": "Включить попутные вопросы"
   },
   "schedule": {
     "trigger": "Запланировать сообщение",
@@ -383,7 +438,14 @@
     "dismiss": "Скрыть уведомление об ошибке",
     "limitPause": "Пауза перед 5-часовым лимитом",
     "limitPauseNote": "Продолжу автоматически: {{when}}",
-    "limitPauseCancel": "Не продолжать автоматически"
+    "limitPauseCancel": "Не продолжать автоматически",
+    "edit": "Изменить запланированное сообщение",
+    "editText": "Текст сообщения",
+    "editTime": "Время отправки",
+    "editSave": "Сохранить",
+    "editCancel": "Отмена",
+    "editFailed": "Не удалось сохранить: возможно, сообщение уже отправлено.",
+    "saveFailed": "Не удалось запланировать сообщение. Оно осталось в поле ввода."
   },
   "modelLibrary": {
     "effortLevels": "Уровни рассуждения",
@@ -392,7 +454,13 @@
     "customModelsOnly": "Только мои модели",
     "customModelsOnlyHint": "Скрывает встроенные модели {{provider}} во всех списках выбора модели и делает вашу первую модель моделью по умолчанию. Встроенные модели остаются в списке, пока вы не добавите свою.",
     "builtInModelsHidden": "Скрыты из списков выбора модели, пока включено «Только мои модели».",
-    "customModelsOnlyFailed": "Не удалось изменить этот параметр."
+    "customModelsOnlyFailed": "Не удалось изменить этот параметр.",
+    "bedrockSource": "Amazon Bedrock, {{region}}",
+    "bedrockListedAt": "Список получен {{time}}",
+    "bedrockNotListed": "Список ещё не получен",
+    "bedrockRefresh": "Обновить",
+    "bedrockRefreshFailed": "Не удалось обновить список моделей.",
+    "bedrockModelsHint": "Получены из Amazon Bedrock, изменить их нельзя"
   },
   "starPrompt": {
     "question": "Нравится CloudCLI?",
@@ -402,6 +470,151 @@
     "starring": "Ставим звезду…",
     "thanks": "Спасибо за звезду!",
     "failed": "Не получилось. Звезду можно поставить на GitHub.",
+    "close": "Закрыть"
+  },
+  "interactive": {
+    "title": "Запрос с выбором",
+    "waiting": "Ожидается ваш ответ в CLI",
+    "instruction": "Выберите вариант в терминале, где запущен Claude.",
+    "selectedOption": "✓ Claude выбрал вариант {{number}}",
+    "instructionDetail": "В CLI вариант выбирают стрелками или вводом его номера."
+  },
+  "mcpElicitation": {
+    "asks": "{{server}} просит ввести данные",
+    "submit": "Отправить",
+    "decline": "Отказать",
+    "openLink": "Открыть ссылку",
+    "unsafeUrl": "Отсюда можно открыть только ссылки http и https.",
+    "optional": "необязательно",
+    "choose": "Выберите…",
+    "required": "Обязательное поле",
+    "notANumber": "Введите число",
+    "notAnInteger": "Введите целое число",
+    "tooSmall": "Не меньше {{value}}",
+    "tooLarge": "Не больше {{value}}",
+    "tooShort": "Минимум символов: {{count}}",
+    "tooLong": "Максимум символов: {{count}}",
+    "tooFew": "Выберите не меньше {{count}}",
+    "tooMany": "Выберите не больше {{count}}",
+    "notAnEmail": "Введите адрес электронной почты",
+    "notAUri": "Введите полный адрес, например https://example.com",
+    "notADate": "Введите дату",
+    "notADateTime": "Введите дату и время",
+    "notTheFormat": "Неверный формат: нужен {{format}}"
+  },
+  "voice": {
+    "input": "Голосовой ввод",
+    "stopRecording": "Остановить запись",
+    "transcribing": "Распознаю речь…",
+    "speak": "Прочитать вслух",
+    "stopSpeaking": "Остановить",
+    "loading": "Загрузка…"
+  },
+  "sideQuestion": {
+    "label": "Попутный вопрос · не входит в чат",
+    "pending": "Отвечаю попутно",
+    "failed": "Не удалось ответить на попутный вопрос.",
+    "dismiss": "Скрыть",
+    "unsupported": "Этот провайдер не умеет отвечать на попутные вопросы.",
+    "noSession": "Попутный вопрос можно задать только в начатом чате, а этот ещё не начат."
+  },
+  "sendMenu": {
+    "trigger": "Варианты отправки",
+    "queue": {
+      "label": "В очередь",
+      "descriptionResponding": "Отправить, когда закончится этот ответ",
+      "descriptionBackground": "Отправить, когда закончится фоновая работа"
+    },
+    "steer": {
+      "label": "Уточнить на ходу",
+      "description": "Отправить в текущий ответ: прочитает при следующем вызове инструмента"
+    },
+    "sideQuestion": {
+      "label": "Попутный вопрос",
+      "description": "Спросить отдельно прямо сейчас; в чат не попадёт"
+    },
+    "stop": {
+      "label": "Остановить",
+      "description": "Прервать текущий ответ"
+    },
+    "sendAnyway": {
+      "label": "Всё равно отправить",
+      "description": "Отправить сейчас; фоновая работа остановится"
+    }
+  },
+  "catchUp": {
+    "reconnecting": "Подключаюсь к серверу…",
+    "updating": "Обновляю чат…",
+    "updated": "Чат обновлён"
+  },
+  "misc": {
+    "copyToClipboard": "Скопировать",
+    "copyCommand": "Скопировать команду",
+    "runningTask": "Выполняется задача",
+    "userAskedRevise": "Вы попросили доработать план",
+    "typeAnswer": "Введите ответ...",
+    "skipOne": "Пропустить",
+    "skipAll": "Пропустить все",
+    "exportChat": "Сохранить чат",
+    "closeImagePreview": "Закрыть просмотр изображения",
+    "availableCommands": "Доступные команды",
+    "filterCommands": "Поиск команд...",
+    "closeModal": "Закрыть окно с результатом",
+    "noDescription": "Описания нет.",
+    "modelChangeFailed": "Сейчас не удаётся сменить модель.",
+    "choiceSavedHint": "Выбор сохранён для этого чата и станет выбором по умолчанию для новых.",
+    "docsSearchSubtitle": "Поиск по встроенным командам, синтаксису и примерам, не выходя из чата.",
+    "enterModelInfo": "Укажите название и идентификатор модели.",
+    "modelSaveFailed": "Не удалось сохранить модель.",
+    "modelDeleteFailed": "Не удалось удалить модель.",
+    "cancelEditing": "Отменить изменение",
+    "userDeniedTool": "Вы отказали в использовании инструмента",
+    "userDeniedToolAndSaid": "Вы отказали в использовании инструмента и написали: {{reason}}",
+    "showTokenUsage": "Показать расход токенов",
+    "fallbackCommands": {
+      "models": "Посмотреть модели текущего провайдера.",
+      "cost": "Посмотреть расход токенов в этом чате.",
+      "status": "Посмотреть состояние, версию, провайдера и окружение.",
+      "memory": "Открыть файл памяти проекта CLAUDE.md.",
+      "config": "Открыть настройки.",
+      "help": "Показать справку по командам."
+    },
+    "modalMeta": {
+      "helpEyebrow": "Команды",
+      "helpTitle": "Справка и сочетания клавиш",
+      "helpSubtitle": "Поиск по встроенным командам, синтаксису и примерам, не выходя из чата.",
+      "modelsEyebrow": "Выбор модели",
+      "modelsTitle": "Выберите модель",
+      "modelsSubtitle": "Выберите, с какой моделью работать.",
+      "costEyebrow": "Статистика чата",
+      "costTitle": "Расход токенов",
+      "costSubtitle": "Входные, выходные и все токены этого чата.",
+      "statusEyebrow": "Состояние",
+      "statusTitle": "Состояние системы",
+      "statusSubtitle": "Версия, провайдер и окружение в одном месте.",
+      "commandResult": "Результат команды"
+    },
+    "choiceSavedSession": "Выбор сохранён для этого чата и станет выбором по умолчанию для новых.",
+    "choiceSavedDefault": "Эта модель будет выбираться по умолчанию в новых чатах.",
+    "tokensUsed_one": "Использован {{count}} токен",
+    "tokensUsed_few": "Использовано {{count}} токена",
+    "tokensUsed_many": "Использовано {{count}} токенов",
+    "tokensUsed_other": "Использовано {{count}} токена",
+    "compacted": "Контекст сжат",
+    "contextCleared": "Контекст очищен",
+    "clearContext": "Очистить контекст",
+    "clearContextConfirm": "Очистить контекст этого чата? Переписка останется, но следующее сообщение начнёт разговор заново.",
+    "clearContextEmpty": "Контекст уже пуст.",
+    "clearContextFailed": "Не удалось очистить контекст: {{message}}",
+    "forkFailed": "Не удалось создать ответвление: {{message}}",
+    "clearContextUnsupported": "Для этого провайдера очистка контекста недоступна.",
+    "compactionSummary": "полное содержание",
+    "expandImage": "Увеличить {{name}}",
+    "tokensLabel_one": "токен",
+    "tokensLabel_few": "токена",
+    "tokensLabel_many": "токенов",
+    "tokensLabel_other": "токена",
+    "escClosesModal": "Esc закрывает окно.",
     "close": "Закрыть"
   }
 }

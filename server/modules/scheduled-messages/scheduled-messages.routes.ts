@@ -49,11 +49,27 @@ router.post(
     const result = scheduledMessagesService.schedule({
       userId: readUserId(req),
       sessionId: readString(body.sessionId, 'sessionId'),
-      content: readString(body.content, 'content'),
+      // May be empty: a message can be attachments only. The service checks.
+      content: typeof body.content === 'string' ? body.content : '',
       options: body.options,
       scheduledFor: readString(body.scheduledFor, 'scheduledFor'),
     });
     res.status(201).json(createApiSuccessResponse(result));
+  }),
+);
+
+router.patch(
+  '/:id',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(createApiSuccessResponse(scheduledMessagesService.reschedule(
+      readUserId(req),
+      readString(req.params.id, 'id'),
+      {
+        content: typeof body.content === 'string' ? body.content : '',
+        scheduledFor: readString(body.scheduledFor, 'scheduledFor'),
+      },
+    )));
   }),
 );
 

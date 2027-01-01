@@ -98,6 +98,7 @@ type ChatComposerProps = {
   scheduledMessages: ScheduledMessage[];
   onScheduleMessage: (scheduledFor: Date) => void;
   onCancelScheduledMessage: (id: string) => void;
+  onUpdateScheduledMessage?: (id: string, input: { content: string; scheduledFor: Date }) => Promise<boolean>;
   onEditQueuedDraft: () => void;
   onDeleteQueuedDraft: () => void;
   /** Handle send menu choices (queue, steer, side question, send). */
@@ -192,6 +193,7 @@ export default function ChatComposer({
   scheduledMessages,
   onScheduleMessage,
   onCancelScheduledMessage,
+  onUpdateScheduledMessage,
   onEditQueuedDraft,
   onDeleteQueuedDraft,
   onSendMenuChoice,
@@ -333,6 +335,7 @@ export default function ChatComposer({
       <ScheduledMessageList
         scheduledMessages={scheduledMessages}
         onCancel={onCancelScheduledMessage}
+        onUpdate={onUpdateScheduledMessage}
       />
 
       {isEditingSentMessage && (
@@ -581,7 +584,7 @@ export default function ChatComposer({
 
           <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
             <ScheduleMessagePopover
-              disabled={!input.trim()}
+              disabled={!input.trim() && attachedFiles.length === 0}
               onSchedule={onScheduleMessage}
             />
 
