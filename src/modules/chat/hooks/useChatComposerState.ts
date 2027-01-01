@@ -38,6 +38,7 @@ import { restoreMessageAttachments } from '@/modules/chat/utils/retryRequest';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
+import { promptSuggestionStore, usePromptSuggestion } from '@/modules/chat/hooks/usePromptSuggestion';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 
@@ -157,6 +158,11 @@ type SubmitOptions = {
    */
   steerIntoTurn?: boolean;
 };
+
+/** `/compact` only shortens the context, so the suggestion for the next prompt stays (the server keeps its copy too). */
+const isClaudeCompact = (provider: LLMProvider, content: string): boolean => (
+  provider === 'claude' && /^\/compact(?:\s|$)/.test(content.trim())
+);
 
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
@@ -410,6 +416,27 @@ export function useChatComposerState({
     setInput(value);
     inputValueRef.current = value;
   }, [setInput]);
+  // Claude's predicted next prompt for the viewed session (other providers
+  // have none). Using it only fills the input; the user still sends it.
+  const {
+    suggestion: promptSuggestion,
+    dismiss: dismissPromptSuggestion,
+  } = usePromptSuggestion(
+    // While the route already names another session than the one the composer
+    // is bound to, the bound session's suggestion would land in the wrong draft.
+    routeSessionId && routeSessionId !== sessionKey ? null : sessionKey,
+    provider === 'claude',
+  );
+  const applyPromptSuggestion = useCallback(() => {
+    if (!promptSuggestion) return;
+    setInputFromHistory(promptSuggestion);
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(promptSuggestion.length, promptSuggestion.length);
+    }
+  }, [promptSuggestion, setInputFromHistory]);
+
   const { recordSentMessage, handleHistoryKeyDown } = useInputHistory({
     setInput: setInputFromHistory,
     textareaRef,
@@ -829,6 +856,9 @@ export function useChatComposerState({
       toolsSettings,
       skipPermissions: toolsSettings?.skipPermissions || false,
       sessionSummary: getNotificationSessionSummary(selectedSession, currentInput),
+      // Asks the runtime to wait briefly after the turn for Claude's predicted
+      // next prompt, which the composer then offers above the input.
+      promptSuggestions: provider === 'claude',
     };
   }, [
     currentProviderEffort,
@@ -1541,6 +1571,11 @@ export function useChatComposerState({
           attachments: uploadedAttachments,
         },
       });
+      // The new turn makes the session's suggestion stale (the server drops
+      // its copy when the turn starts).
+      if (!isClaudeCompact(provider, messageContent)) {
+        promptSuggestionStore.set(targetSessionId, null);
+      }
       // A Retry leaves the composer (and whatever is being typed there) alone.
       if (resend) {
         return;
@@ -1836,6 +1871,20 @@ export function useChatComposerState({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      // → in an empty input takes the prompt suggestion (Tab already cycles
+      // the permission mode here, and → has nothing to move past).
+      if (
+        event.key === 'ArrowRight'
+        && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+        && !event.nativeEvent.isComposing && !isComposingRef.current
+        && promptSuggestion
+        && !inputValueRef.current.trim()
+      ) {
+        event.preventDefault();
+        applyPromptSuggestion();
+        return;
+      }
+
       if (event.key === 'Enter') {
         const endedJustNow =
           performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
@@ -1895,6 +1944,8 @@ export function useChatComposerState({
       }
     },
     [
+      applyPromptSuggestion,
+      promptSuggestion,
       askSideQuestionAndClear,
       cyclePermissionMode,
       handleCommandMenuKeyDown,
@@ -2120,6 +2171,9 @@ export function useChatComposerState({
     handleVoiceTranscript,
     handleInputChange,
     handleKeyDown,
+    promptSuggestion,
+    applyPromptSuggestion,
+    dismissPromptSuggestion,
     handlePaste,
     handleTextareaClick,
     handleTextareaInput,
