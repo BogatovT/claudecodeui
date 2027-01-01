@@ -673,7 +673,6 @@ describe('the transcript pane shrinking under the reader', () => {
         selectedSession: { id: SESSION_A } as ProjectSession,
         ws: null,
         sendMessage: vi.fn(),
-        resetStreamingState: vi.fn(),
         statusCheckSentAtRef: { current: new Map() },
         lastSeqRef: { current: new Map() },
         sessionStore: store as never,
